@@ -19,17 +19,26 @@
 
 # https://css-tricks.com/some-hands-on-with-the-html-dialog-element/
 
-from orchid.base import Model, Component, Plain
+from typing import Callable
+
+from orchid.base import Model, Component, Plain, Page, Message as Msg, Handler
 from orchid.button import Button
-from orchid.displayable import text as to_text, with_icon, definition, html
+from orchid.text import make as make_text, Text, with_icon, definition, html
 from orchid.label import Label
 from orchid.group import VGroup, HGroup, Spring
-from orchid.image import AssetImage
-from orchid.util import Align
+from orchid.image import AssetImage, Image
+from orchid.text import Text
+from orchid.util import Align, Out, Interface, MessageType
 
-MODEL = Model(
-	name = "orchid.dialog.Base",
-	script = """
+type SelectFun = Callable[["Base", int], None]
+type CloseFun = Callable[[], None]
+type Contrib = tuple[Image, str, str]
+
+class Base(Component):
+
+	MODEL = Model(
+		name = "orchid.dialog.Base",
+		script = """
 var dialog_display = null;
 function dialog_show(args) {
 	const dialog = window.document.getElementById(args.id);
@@ -44,7 +53,7 @@ function dialog_hide(args) {
 	dialog.close();
 }
 """,
-	style = """
+		style = """
 dialog {
 	justify-content: stretch;
 }
@@ -54,24 +63,28 @@ dialog {
 """
 )
 
-class Base(Component):
-
-	def __init__(self, page, main=None, title=None, no_pad=False, model=MODEL):
+	def __init__(self,
+		page: Page,
+		main: Component|None = None,
+		title: Text|Component|None = None,
+		no_pad = False,
+		model = MODEL
+	):
 		Component.__init__(self, model)
 		if main is None:
 			main = Label("No content!")
 		self.main = main
 		self.title = title
 		self.no_pad = no_pad
-		self.interface = None
-		self.content = None
+		self.interface: Interface|None = None
+		self.content: Component|None = None
 		page.add_hidden(self)
 
-	def finalize(self, page):
+	def finalize(self, page: Page) -> None:
 		Component.finalize(self, page)
 		self.main.finalize(page)
 
-	def get_content(self):
+	def get_content(self) -> Component:
 		"""Get the content of the dialog."""
 		if self.content is None:
 			if not self.no_pad:
@@ -87,7 +100,7 @@ class Base(Component):
 			self.content.add_class("dialog-flex")
 		return self.content
 
-	def set_main(self, component):
+	def set_main(self, component: Component) -> None:
 		"""Set the main component."""
 		self.main = component
 		self.content = None
@@ -97,75 +110,76 @@ class Base(Component):
 			self.main.finalize(self.get_page())
 			self.set_content(self.get_content())
 
-	def gen(self, out):
+	def gen(self, out: Out) -> None:
 		out.write('<dialog')
 		self.gen_attrs(out)
 		out.write('>')
 		self.get_content().gen(out)
 		out.write('</dialog>')
 
-	def show(self):
+	def show(self) -> "Base":
 		if not self.shown:
 			self.shown = True
 			self.call("dialog_show", {"id": self.get_id()})
 			self.on_show()
 		return self
 
-	def hide(self):
+	def hide(self) -> "Base":
 		if self.shown:
 			self.on_hide()
 			self.call("dialog_hide", {"id": self.get_id()})
 			self.shown = False
 		return self
 
-	def on_show(self):
+	def on_show(self) -> None:
 		self.get_content().on_show()
 
-	def on_hide(self):
+	def on_hide(self) -> None:
 		self.get_content().on_hide()
 
-	def make_title(self, title):
+	def make_title(self, title: Component|Text) -> Component:
 		"""Generate the title from a component or from a string title."""
 		if not isinstance(title, Component):
 			title = Label(title)
 		title.add_class("dialog-title")
 		return title
 
-	def make_message(self, message):
-		"""Transform message to be displayed in dialog."""
-		return Label(message.replace("\n", "<br>"))
-
-	def get_interface(self):
+	def get_interface(self) -> Interface:
 		if self.interface is None:
 			return self.parent.get_interface()
 		else:
 			return self.interface
 
-	def set_interface(self, interface):
+	def set_interface(self, interface: Interface) -> None:
 		"""Set the interface used by the dialog."""
 		self.interface = interface
 
 
-def default_answer(dialog, answer):
+def default_answer(dialog: Component, answer: int) -> None:
 	pass
 
 
-ANSWER_MODEL = Model(
-	"dialog-answer-model",
-	parent = MODEL,
-	script = """
-function dialog_answer_choose(id, n) {
-	ui_send({ id: id, action: "choose", n: n });
-}
-"""
-)
-
-
-class Answer(Base):
+class Choose(Base):
 	"""Answer dialog: provides information to the user and wait
 	for its answer."""
 
-	def __init__(self, page, message, buttons = None, title = None, on_close = default_answer):
+	MODEL = Model(
+		"dialog-choose-model",
+		parent = Base.MODEL,
+		script = """
+function dialog_choose(id, n) {
+	ui_send({ id: id, action: "choose", n: n });
+}
+"""
+		)
+
+	def __init__(self,
+		page: Page,
+		message: Text|Component,
+		buttons: list[Button] = [],
+		title: Component|Text|None = None,
+		on_close: SelectFun = default_answer
+	):
 		"""Build the dialog displaying the given message optionally with a title.
 		It displays the given list of button (may be Orchid button or simple strings).
 		The on_close is function is called when the dialog is close and takes as
@@ -184,7 +198,7 @@ class Answer(Base):
 		self.message = message
 
 		# prepare buttons
-		buts = [Spring(hexpand=True)]
+		buts: list[Component] = [Spring(hexpand=True)]
 		n = 0
 		self.buttons = []
 		for but in buttons:
@@ -200,36 +214,31 @@ class Answer(Base):
 
 		# initialize the parent
 		self.vgroup = VGroup(content)
-		Base.__init__(self, page, self.vgroup, title=title, model=ANSWER_MODEL)
+		Base.__init__(self, page, self.vgroup, title=title, model = self.MODEL)
 		self.on_close = on_close
-		self.add_class("dialog-answer")
+		self.add_class("dialog-choose")
 
 		# capture button click
 		for (n, button) in enumerate(self.buttons):
-			button.set_attr('onclick', f'dialog_answer_choose("{self.get_id()}", {n});')
+			button.set_attr('onclick', f'dialog_choose("{self.get_id()}", {n});')
 
-	def select(self, n):
-		"""Called when a button number n is choosed/"""
+	def select(self, n: int) -> None:
+		"""Called when a button number n is chosen."""
 		self.hide()
 		self.on_close(self, n)
 		self.buttons[n].click()
 
-	def receive(self, msg, handler):
+	def receive(self, msg: Msg, handler: Handler) -> None:
 		if msg['action'] == 'choose':
 			self.select(msg['n'])
 		else:
 			Base.receive(self, msg, handler)
 
-	def get_button(self, i):
+	def get_button(self, i: int) -> Button:
 		"""Get the ith button (typically for look customisation)."""
 		return self.buttons[i]
 
 
-MESSAGES = {
-	"warning": "basic/warning.svg",
-	"error": "basic/error.svg",
-	"info": "basic/info.svg"
-}
 
 class Message(Base):
 	"""Display a dialog with a message. Dialog display can
@@ -239,9 +248,24 @@ class Message(Base):
 
 	In addition, the callback on_close is called when the dialog is closed."""
 
-	def __init__(self, page, message, title=None, type=None, on_close=lambda: None):
-		content = []
-		self.message = Label(message)
+	MESSAGES: dict[str, str] = {
+		"warning": "basic/warning.svg",
+		"error": "basic/error.svg",
+		"info": "basic/info.svg"
+	}
+
+	def __init__(self,
+		page: Page,
+		message: Text|Component,
+		title: Text|Component|None  = None,
+		type: MessageType = MessageType.NONE,
+		on_close: CloseFun = lambda: None
+	):
+		content: list[Component] = []
+		if isinstance(message, Component):
+			self.message = message
+		else:
+			self.message = Label(message)
 		self.message.add_class("dialog-message-text")
 		icon = page.get_theme().get_dialog_icon(type)
 		if icon is not None:
@@ -260,32 +284,37 @@ class Message(Base):
 		buttons.add_class("dialog-buttons")
 		content.append(buttons)
 		Base.__init__(self, page, VGroup(content), title=title)
-		if type is not None and type in MESSAGES:
-			self.add_class(type)
+		if type is not None:
+			self.add_class(type.as_css())
 		self.on_close = on_close
 		self.add_class("dialog-message")
 
-	def close(self):
+	def close(self) -> None:
 		self.hide()
 		self.on_close()
-
-	def set_message(self, message):
-		"""Change the message of the dialog."""
-		self.message.set_text(message)
 
 
 class About(Base):
 	"""Dialog displaying information about the application."""
 
-	def __init__(self, page, comment=None, contribs=None):
+	def __init__(self,
+		page: Page,
+		comment: Text|Component|None = None,
+		contribs: list[Contrib] = []
+	):
 		"""Build a dialog.
 
 			comments: may be any string or displayable.
 			contribs: list of contributions as triples (icon, name, URL).
 		"""
 		app = page.app
-		all = []
-		self.comment = comment
+		all: list[Component] = []
+		if comment is None:
+			self.comment: Component|None = None
+		elif isinstance(comment, Component):
+			self.comment = comment
+		else:
+			self.comment = Label(comment)
 		self.contribs = contribs
 
 		# prepare the icon if any
@@ -295,42 +324,42 @@ class About(Base):
 			all.append(label)
 
 		# prepare the text
-		text = []
+		text: list[Component] = []
 		title = app.name
 		if app.version is not None:
 			title = f"{title} V{app.version}"
 		if app.description is not None:
 			text.append(Plain(app.description, in_tag="p"))
 		if app.authors:
-			authors = []
+			authors: list[str] = []
 			for author in app.authors:
 				if not author.links:
 					authors.append(author.given_name)
 				else:
 					authors.append(f'<a href="{author.links[0][1]}"/>{author.given_name}</a>')
-			authors = ', '.join(authors)
-			text.append(Label(html(f'<b>Authors:</b> {authors}')))
+			authors_text = ', '.join(authors)
+			text.append(Label(html(f'<b>Authors:</b> {authors_text}')))
 		if app.website is not None:
 			text.append(Plain(f'<a href="{app.website}">{app.website}</a>', in_tag="p"))
 		if app.license is not None:
 			text.append(Plain(f"<b>License:</b> {app.license}", in_tag="p"))
 		if app.copyright is not None:
 			text.append(Plain(f"<i>{app.copyright}</i>", in_tag="center"))
-		if self.comment:
-			if isinstance(self.comment, str):
-				self.comment = to_text(self.comment)
-			text.append(Label(self.comment))
-			text[-1].add_class("about-comment")
+		if self.comment is not None:
+			text.append(self.comment)
+			self.comment.add_class("about-comment")
 		if self.contribs:
 			text.append(Label("Powered by:"))
 			for (icon, name, url) in self.contribs:
-				text.append(Label(with_icon(icon, definition(
-					to_text(name),
-					html(f'<a href="{url}">{url}</a>')))))
+				text.append(Label(
+					with_icon(icon,
+						definition(
+							make_text(name),
+							html(f'<a href="{url}">{url}</a>')))))
 
-		text = VGroup(text)
-		text.add_class("dialog-text")
-		all.append(text)
+		text_comp = VGroup(text)
+		text_comp.add_class("dialog-text")
+		all.append(text_comp)
 
 		# prepare buttons
 		buttons = HGroup([

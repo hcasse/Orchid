@@ -31,13 +31,12 @@ import os.path
 import time
 from time import sleep
 import traceback
-from typing import Callable, Any
+from typing import Callable, Any, ClassVar
 import uuid
 
 from orchid import server
 from orchid.mind import Action
-from orchid.util import Buffer, STANDARD_INTERFACE, Subject, Context
-from orchid.displayable import Displayable
+from orchid.util import Buffer, STANDARD_INTERFACE, Subject, Context, Out
 
 CLOSE_TIMEOUT = 0.250
 CLOSE_DELAY = 2
@@ -189,6 +188,25 @@ class Receiver:
 	def receive(self, msg: Message, handler: Handler) -> None:
 		"""Called to process the provided message."""
 		pass
+
+
+class Displayable:
+	"""Defines an object that may be displayed in the UI but is not
+	interactive. It may be finalized and generated."""
+	NULL: ClassVar["Displayable"]
+
+	def finalize(self, page: "Page"):
+		"""Called before the generation in order to link with the page
+		and possibly ask for resources."""
+		pass
+
+	def gen(self, out: Out) -> None:
+		"""Called  to generate the HTML content corresponding to the
+		displayable on the given output (supporting only write() method).
+		The default implementation does nothing."""
+		pass
+
+Displayable.NULL = Displayable()
 
 
 class AbstractComponent(Displayable, Subject):
@@ -788,7 +806,7 @@ class Page(AbstractComponent):
 		"""Register a new receiver."""
 		del self.receiver_map[receiver.get_id()]
 
-	def get_size(self, id: str, fun: SizeFun) -> None:
+	def get_size(self, fun: SizeFun, id: str = "") -> None:
 		"""In asynchronous way, ask for size of the component with provided ID.
 		As soon as size is available, fun(width, height) is called."""
 		try:
@@ -1162,7 +1180,7 @@ class Session:
 	sesison information. Accessible by Page.get_session() function."""
 
 	COUNT = 0
-	FREE = []
+	FREE: list[int] = []
 
 	def __init__(self, app, man):
 		self.app = app

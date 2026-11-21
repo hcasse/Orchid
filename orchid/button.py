@@ -21,7 +21,7 @@ from orchid.base import Component, Model
 from orchid.mind import AbstractAction, EnableObserver, Var, Types, \
 	EnumType, EntityObserver
 from orchid.field import LabelledField
-from orchid.image import Image
+from orchid.image import AbstractImage
 from orchid.util import Buffer, Context
 
 
@@ -131,7 +131,7 @@ class Button(AbstractButton):
 		elif action is not None:
 			AbstractButton.__init__(self, model, action=action)
 		else:
-			if isinstance(label, Image):
+			if isinstance(label, AbstractImage):
 				image = label
 				label = None
 			AbstractButton.__init__(self, model, action=ButtonAction(

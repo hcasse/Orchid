@@ -413,7 +413,7 @@ dialog {
 }
 
 
-.dialog-answer, .dialog-message, .dialog-about {
+.dialog-choose, .dialog-message, .dialog-about {
 	padding: 0;
 }
 

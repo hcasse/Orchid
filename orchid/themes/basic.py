@@ -18,7 +18,7 @@
 """Definition of basic theme."""
 
 from orchid.base import Model, Theme
-from orchid.image import AssetImage, Image, IconType
+from orchid.image import AssetImage, AbstractImage, IconType
 from orchid.util import Context, MessageType
 
 MESSAGES = {
@@ -198,7 +198,7 @@ ICONS = BOOTSTRAP_ICONS
 
 ICON_MODEL = Model("basic.icon-model")
 
-class Icon(Image):
+class Icon(AbstractImage):
 	"""An image using standard icons as defined in the documentation.
 	If the icon name starts with "!", the named is looked in the
 	current icon collection (https://icons.getbootstrap.com/)."""
@@ -210,7 +210,7 @@ class Icon(Image):
 	}
 
 	def __init__(self, type, color = None):
-		Image.__init__(self, ICON_MODEL)
+		AbstractImage.__init__(self, ICON_MODEL)
 		self.type = type
 		self.color = color
 

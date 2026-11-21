@@ -17,30 +17,33 @@
 
 """Classes representing models, observers and variables for complex data structures."""
 
+from typing import Any
+
+from orchid.base import Displayable
 from orchid.util import Subject, Observer
 from orchid.mind import Var, Types
-from orchid.displayable import Text
+from orchid.text import Text, make as make_text
 
 class ListObserver(Observer):
 	"""Observer of a list model."""
 
-	def on_set(self, i, x):
+	def on_set(self, i: int, x: Any) -> None:
 		"""Called when a value of the list is changed."""
 		pass
 
-	def on_append(self, x):
+	def on_append(self, x: Any) -> Any:
 		"""Called when an item is appended."""
 		pass
 
-	def on_remove(self, i):
+	def on_remove(self, i: int) -> Any:
 		"""Called when an item is removed."""
 		pass
 
-	def on_insert(self, i, x):
+	def on_insert(self, i: int, x: Any) -> None:
 		"""Called when item is inserted at position i."""
 		pass
 
-	def on_clear(self):
+	def on_clear(self) -> None:
 		"""Called when the list is cleared."""
 		pass
 
@@ -51,19 +54,19 @@ class ListModel(Subject):
 	def __init__(self):
 		Subject.__init__(self)
 
-	def size(self):
+	def size(self) -> int:
 		"""Get the size of the list."""
 		return 0
 
-	def index(self, x):
+	def index(self, x: Any) -> int:
 		"""Get the index of a value."""
 		raise ValueError()
 
-	def get(self, index):
+	def get_at(self, index: int) -> Any:
 		"""Get the value at the given index."""
 		return None
 
-	def append(self, x):
+	def append(self, x: Any) -> None:
 		"""Append a value."""
 		for obs in self.get_observers():
 			if isinstance(obs, ListObserver):
@@ -71,7 +74,7 @@ class ListModel(Subject):
 			else:
 				obs.update(self)
 
-	def insert(self, i, x):
+	def insert(self, i: int, x: Any) -> None:
 		""""Insert an element at given position."""
 		for obs in self.get_observers():
 			if isinstance(obs, ListObserver):
@@ -79,11 +82,11 @@ class ListModel(Subject):
 			else:
 				obs.update(self)
 
-	def remove(self, x):
+	def remove(self, x: Any) -> None:
 		"""Remove x from the model."""
 		self.remove_at(self.index(x))
 
-	def remove_at(self, i):
+	def remove_at(self, i: int) -> Any:
 		"""Remove element at position i."""
 		for obs in self.filter_observers(ListObserver):
 			if isinstance(obs, ListObserver):
@@ -91,7 +94,7 @@ class ListModel(Subject):
 			else:
 				obs.update(self)
 
-	def set(self, i, x):
+	def set_at(self, i: int, x: Any) -> None:
 		"""Change the value of an element."""
 		for obs in self.filter_observers(ListObserver):
 			if isinstance(obs, ListObserver):
@@ -381,12 +384,12 @@ class SetVar(Var, SetModel):
 class ItemDisplayer:
 	"""Provides display for an item from a collection."""
 
-	def make(self, x):
+	def make(self, x: Any) -> Displayable:
 		"""Build the representation of the item of the collection.
 		Default implementation build it a conversion to string."""
-		return Text(str(x))
+		return make_text(str(x))
 
-	def make_at(self, i, x):
+	def make_at(self, i: int, x: Any) -> Displayable:
 		"""Build the representation of the item x at index i.
 		Default implementation calls make(x)."""
 		return self.make(x)

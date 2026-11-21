@@ -25,6 +25,6 @@ class MyPage(orc.Page):
 			app = app
 		)
 
-orc.Application("Docs Test", first=MyPage).run(debug=True)
+orc.Application("Docs Test", first=MyPage).run(dirs = ["."])
 
 

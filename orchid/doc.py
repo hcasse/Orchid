@@ -19,32 +19,35 @@
 of an application."""
 
 import orchid as orc
-from orchid import base
+from orchid.base import Model, Component
 from orchid import group
 from orchid import models
 from orchid import listview
+from orchid.util import Out
 
-class Body(base.Component):
+type Doc = tuple[str, str]
+
+class Body(Component):
 	"""Display for the documentation."""
 
-	MODEL = base.Model("orchid.docs.body")
+	MODEL = Model("doc-body-model")
 
 	def __init__(self):
-		base.Component.__init__(self, self.MODEL)
+		Component.__init__(self, self.MODEL)
 		self.add_class("docs-body")
 		self.content = ""
 
-	def display(self, url):
+	def display(self, url: str) -> None:
 		"""Display the URL in the component."""
 		pass
 
-	def expands_horizontal(self):
+	def expands_horizontal(self) -> bool:
 		return True
 
-	def expands_vertical(self):
+	def expands_vertical(self) -> bool:
 		return True
 
-	def gen(self, out):
+	def gen(self, out: Out) -> None:
 		out.write('<div ')
 		self.gen_attrs(out)
 		out.write('>')
@@ -55,11 +58,10 @@ class Body(base.Component):
 class Pane(group.Row, models.ListObserver):
 	"""Display a document made of a collection of HTML documents."""
 
-	MODEL = base.Model("orchid.docs", parent=group.Row.MODEL)
+	MODEL = Model("doc-model", parent=group.Row.MODEL)
 
-	def __init__(self, docs):
+	def __init__(self, docs: list[Doc]):
 		"""Build a documentation. docs is a list of pairs (title, URL)."""
-		assert docs
 		self.titles = listview.ListView([doc[0] for doc in docs]).set_weight(1)
 		self.title = orc.Label(docs[0][0]).add_class("docs-title")
 		self.body = Body().set_weight(4)
@@ -68,23 +70,23 @@ class Pane(group.Row, models.ListObserver):
 			model=self.MODEL)
 		self.docs = docs
 
-	def on_show(self):
+	def on_show(self) -> None:
 		group.Row.on_show(self)
 		self.titles.get_selection().add_observer(self)
 
-	def on_hide(self):
+	def on_hide(self) -> None:
 		self.titles.get_selection().remove_observer(self)
 		group.Row.on_hide(self)
 
-	def gen(self, out):
+	def gen(self, out: Out) -> None:
 		self.body.content = self.gen_doc(0)
 		group.Row.gen(self, out)
 
-	def gen_doc(self, index):
+	def gen_doc(self, index: int) -> str:
 		"""Generate documentation content as a string."""
 		(_, url) = self.docs[index]
 		return f'<iframe src="{url}" width="100%" height="100%" style="border: none;"></iframe>'
 
-	def on_append(self, x):
+	def on_append(self, x: int) -> None:
 		self.title.set_text(self.docs[x][0])
 		self.body.set_content(self.gen_doc(x))

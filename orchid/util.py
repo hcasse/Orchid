@@ -250,6 +250,7 @@ class Align(IntEnum):
 
 class MessageType(Enum):
 	"""Type of messages."""
+	NONE = "none"
 	ERROR = "error"
 	WARN = "warn"
 	INFO = "info"

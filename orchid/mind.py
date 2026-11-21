@@ -32,7 +32,7 @@ def is_python_type(t):
 
 class Type:
 	"""Represent a type."""
-	MAP = {}
+	MAP: dict[type, "Type"] = {}
 
 	def __init__(self):
 		self.type = None

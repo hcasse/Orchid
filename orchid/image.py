@@ -19,8 +19,8 @@
 
 from enum import IntEnum, auto
 
-from orchid.base import Displayable, Model
-from orchid.util import Context
+from orchid.base import Displayable, Model, Page
+from orchid.util import Context, Out
 
 class IconType(IntEnum):
 	"""Type of icons."""
@@ -190,64 +190,78 @@ class IconType(IntEnum):
 	WINDOW = auto()
 
 
-class Image(Displayable):
+class AbstractImage(Displayable):
 	"""Base class to represent an image (according different sources:
 	file to download, standard icon, etc)."""
 
-	def __init__(self, model):
+	def __init__(self, model: Model):
 		self.model = model
 
-	def gen(self, out):
+	def gen(self, out: Out) -> None:
 		"""Generate the code for the image."""
 		pass
 
-	def gen_in_context(self, out, context):
+	def gen_in_context(self, out: Out, context: Context) -> None:
 		"""Generate the image in the given context.
 		Default implementation call gen()."""
 		self.gen(out)
 
-	def finalize(self, page):
+	def finalize(self, page: Page) -> None:
 		page.add_model(self.model)
 
 
-ICON_MODEL = Model(name="icon-model")
-
-class Icon(Image):
+class Icon(AbstractImage):
 	"""A standard icon. type must be an enumration constant from IconType
 	or "!" prefixed string to use custom icon."""
 
-	def __init__(self, type, color=None):
-		Image.__init__(self, ICON_MODEL)
+	MODEL = Model(name="icon-model")
+
+	def __init__(self, type: IconType, color: str|None = None):
+		AbstractImage.__init__(self, self.MODEL)
 		self.type = type
 		self.color = color
-		self.icon = None
+		self.icon: AbstractImage|None = None
 
-	def finalize(self, page):
-		Image.finalize(self, page)
+	def finalize(self, page: Page) -> None:
+		AbstractImage.finalize(self, page)
 		self.icon = page.get_theme().get_icon(self.type, self.color)
 
-	def gen(self, out):
+	def gen(self, out: Out) -> None:
 		self.gen_in_context(out, Context.NONE)
 
-	def gen_in_context(self, out, context):
-		self.icon.gen_in_context(out, context)
+	def gen_in_context(self, out: Out, context: Context) -> None:
+		if self.icon is not None:
+			self.icon.gen_in_context(out, context)
 
 
-ASSET_IMAGE_MODEL = Model("asset-image")
-
-class AssetImage(Image):
+class AssetImage(AbstractImage):
 	"""Image from the assets of the application or from Orchid."""
 
-	def __init__(self, path, width=None, height=None):
-		Image.__init__(self, model=ASSET_IMAGE_MODEL)
+	MODEL = Model("asset-image")
+
+	def __init__(self, path: str, width: int|None = None, height: int|None = None):
+		AbstractImage.__init__(self, model = self.MODEL)
 		self.path = path
 		self.width = width
 		self.height = height
 
-	def gen(self, out):
+	def gen(self, out: Out) -> None:
 		out.write(f'<img src="{self.path}"')
 		if self.width is not None:
 			out.write(f' width="{self.width}"')
 		if self.height is not None:
 			out.write(f' width="{self.height}"')
 		out.write(">")
+
+
+type Image = AbstractImage|IconType|str
+
+def make(image: Image) -> AbstractImage:
+	"""Build an image from an image, a string (AssertImage) or an icon type
+	(IconType)."""
+	if isinstance(image, str):
+		return AssetImage(image)
+	elif isinstance(image, IconType):
+		return Icon(image)
+	else:
+		return image

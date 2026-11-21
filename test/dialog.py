@@ -40,7 +40,7 @@ class MyPage(orc.Page):
 			orc.VGroup([
 				orc.HGroup([
 					orc.Button("Show base", on_click=self.do_open),
-					orc.Button("Show answer", on_click=self.open2),
+					orc.Button("Show choose", on_click=self.open2),
 					orc.Button("Show custom", on_click=self.open3)
 				]),
 				self.console
@@ -56,10 +56,10 @@ class MyPage(orc.Page):
 			])
 		)
 
-		self.dialog2 = dialog.Answer(
+		self.dialog2 = dialog.Choose(
 			self,
-			"This is an anwer dialog!",
-			title = "Answer Dialog",
+			"This is a choose dialog:\nChoose 0, 1 or 2.",
+			title = "Choose Dialog",
 			buttons = ["Zero", "One", "Two"],
 			on_close=self.on_close2
 		)
@@ -85,5 +85,5 @@ class MyPage(orc.Page):
 		print("DEBUG: close")
 		self.dialog.hide()
 
-orc.Application("Dialog Test", first=MyPage).run(debug=True)
+orc.Application("Dialog Test", first=MyPage).run()
 
