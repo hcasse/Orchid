@@ -26,6 +26,7 @@ import os.path
 import re
 import threading
 import time
+from typing import Any
 from urllib.parse import urlparse
 import webbrowser
 
@@ -351,7 +352,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 			self.log_error(f"malformed message: {msg}")
 			return
 		try:
-			answers = page.receive(msg["messages"], self)
+			answers = page.receive_messages(msg["messages"], self)
 			self.send_response(200)
 			self.send_header("Content-type", "application/json")
 			self.end_headers()
@@ -401,10 +402,10 @@ def open_browser(host, port, standlone):
 	else:
 		webbrowser.open(f"http://{host}:{port}")
 
-DEFAULT_CONFIG = {
+DEFAULT_CONFIG: dict[str, Any] = {
 	'host': '0.0.0.0', #'localhost',
 	'port': 0,
-	'dirs': [],
+	'dirs': ["."],
 	'browser': True,
 	'server': False,
 	'session_timeout': 120 * 60,
@@ -440,6 +441,7 @@ def run(app, **args):
 		config[k] = x
 	if config["proxy"] is None:
 		config["proxy"] = f"http://{config['host']}:{config['port']}"
+	debug = config["debug"]
 
 	# build the manager
 	my_assets = os.path.realpath(os.path.join(os.path.dirname(__file__), "assets"))
@@ -447,6 +449,8 @@ def run(app, **args):
 	config["dirs"] = config["dirs"] + [my_assets]
 	manager = Manager(app, config)
 	app.manager = manager
+	if debug:
+		print(f"DEBUG: config = {config}")
 	app.configure(config)
 
 	# build the server

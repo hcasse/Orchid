@@ -20,6 +20,7 @@ of an application."""
 
 import orchid as orc
 from orchid.base import Model, Component
+from orchid.label import Label
 from orchid import group
 from orchid import models
 from orchid import listview
@@ -62,9 +63,12 @@ class Pane(group.Row, models.ListObserver):
 
 	def __init__(self, docs: list[Doc]):
 		"""Build a documentation. docs is a list of pairs (title, URL)."""
-		self.titles = listview.ListView([doc[0] for doc in docs]).set_weight(1)
-		self.title = orc.Label(docs[0][0]).add_class("docs-title")
-		self.body = Body().set_weight(4)
+		self.titles = listview.ListView([doc[0] for doc in docs])
+		self.titles.set_weight(1)
+		self.title = Label(docs[0][0])
+		self.title.add_class("docs-title")
+		self.body = Body()
+		self.body.set_weight(4)
 		group.Row.__init__(self,
 			[self.titles, group.Column([self.title, self.body]).set_weight(4)],
 			model=self.MODEL)

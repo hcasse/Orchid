@@ -36,16 +36,13 @@ import uuid
 
 from orchid import server
 from orchid.mind import Action
-from orchid.util import Buffer, STANDARD_INTERFACE, Subject, Context, Out
+from orchid.util import Buffer, Subject, Context, Out, Interface
 
 CLOSE_TIMEOUT = 0.250
 CLOSE_DELAY = 2
 
 type SizeFun = Callable[[int, int], None]
-
-def write_nothing(page, out):
-	"""Funcion writing nothing to out."""
-	pass
+type Message = dict[str, Any]
 
 
 class Key:
@@ -89,7 +86,7 @@ class Key:
 	F11 = "F11"
 	F12 = "F12"
 
-	def __init__(self, key, action, mask=0):
+	def __init__(self, key: str, action: Action|Callable[[], None], mask: int = 0):
 		"""Build a key combination that can trigger an action. The action
 		may be a callable or mind.AbstractAction that is only called
 		if it is enabled. The key is one of constant Key.XXX.
@@ -104,7 +101,7 @@ class Key:
 			self.action = action
 		self.mask = mask
 
-	def trigger(self, component):
+	def trigger(self, component: "Component") -> None:
 		"""Called to trigger the action associarted with the key."""
 		if self.action.is_enabled():
 			self.action.perform(component.get_interface())
@@ -127,44 +124,41 @@ class Model:
 	"""
 
 	def __init__(self,
-		name = None,
-		parent = None,
-		style = "",
-		script = "",
-		style_paths = None,
-		script_paths = None
+		name: str|None = None,
+		parent: "Model|None" = None,
+		style: str = "",
+		script: str = "",
+		style_paths: list[str] = [],
+		script_paths: list[str] = []
 	):
-		if style_paths is None:
-			style_paths = []
-		if script_paths is None:
-			script_paths = []
 		self.name = name
 		self.parent = parent
 		self.style = style
 		self.script = script
 		self.style_paths = style_paths
 		self.script_paths = script_paths
+		assert self.script_paths is not None
 
-	def get_parent(self):
+	def get_parent(self) -> "Model|None":
 		return self.parent
 
-	def gen_style(self, out):
+	def gen_style(self, out: Out) -> None:
 		"""Called to generate the style part."""
 		out.write(self.style)
 
-	def gen_script(self, out):
+	def gen_script(self, out: Out) -> None:
 		"""Called to generate the script part."""
 		out.write(self.script)
 
-	def get_style_paths(self):
+	def get_style_paths(self) -> list[str]:
 		"""Return a list of style path to embed."""
 		return self.style_paths
 
-	def get_script_paths(self):
+	def get_script_paths(self) -> list[str]:
 		"""Return a list of script paths to embed."""
 		return self.script_paths
 
-	def __repr__(self):
+	def __repr__(self) -> str:
 		if self.name is not None:
 			return self.name
 		else:
@@ -174,8 +168,9 @@ class Model:
 class Handler:
 	"""Interface providing access to the HTTP server handler."""
 
-
-type Message = dict[str, Any]
+	def log_error(self, fmt: str, **args) -> None:
+		"""Log an error to the server."""
+		pass
 
 
 class Receiver:
@@ -212,20 +207,20 @@ Displayable.NULL = Displayable()
 class AbstractComponent(Displayable, Subject):
 	"""Base class allowing to generate HTML with attributes, classes
 	style and content and an identifier that may be customized."""
+	type Content = "AbstractComponent|list[AbstractComponent]|str"
 	COMPONENT_ID = 1
 
-	def __init__(self):
+	def __init__(self) -> None:
 		Subject.__init__(self)
-		#self.id = "x" + str(COMPONENT_ID)	# !!DEBUG!!
 		self.id = f"orc{AbstractComponent.COMPONENT_ID}"
 		AbstractComponent.COMPONENT_ID += 1
-		self.classes = []
-		self.style = {}
-		self.attrs = {}
-		self.parent = None
-		self.page = None
-		self.shown = False
-		self.keys = []
+		self.classes: list[str] = []
+		self.style: dict[str, str] = {}
+		self.attrs: dict[str, str|None] = {}
+		self.parent: "AbstractComponent|None" = None
+		self.page: "Page|None" = None
+		self.shown: bool = False
+		self.keys: list[Key] = []
 
 	def get_size(self, fun: SizeFun, id: str = "") -> None:
 		"""Get size in asynchronous way. fun is called with (width, height)
@@ -233,9 +228,10 @@ class AbstractComponent(Displayable, Subject):
 		Else get size from the XML lement with provided id."""
 		if not id:
 			id = self.get_id()
-		self.page.get_size(id, fun)
+		assert self.page is not None
+		self.page.get_size(fun, id)
 
-	def key(self, key, action, mask=0):
+	def key(self, key: str, action: Action|Callable[[], None], mask: int = 0):
 		"""Add a key to the component. action may a mind.Action or a function
 		taking no argument. mask is a combination Key.XXX enumeration values.
 		Returns the object itself that makes usable in component construction."""
@@ -244,50 +240,55 @@ class AbstractComponent(Displayable, Subject):
 			self.make_keys()
 		return self
 
-	def get_page(self):
+	def get_page(self) -> "Page":
 		"""Get the page containing the component."""
+		assert self.page is not None
 		return self.page
 
-	def online(self):
+	def online(self) -> bool:
 		"""Test if the current page is online.
 		Must be implemented by each extension class."""
 		return self.page is not None and self.page.online()
 
-	def get_interface(self):
+	def get_interface(self) -> Interface:
 		"""Get the interface to communicate with user."""
-		return self.parent.get_interface()
+		if self.parent is None:
+			return Interface.STD
+		else:
+			return self.parent.get_interface()
 
-	def set_interface(self, interface):
+	def set_interface(self, interface: Interface) -> None:
 		"""Define the interface for the current component. Usually go up in theme
 		component hierarchy to find a context supporting it (ultimately the page)."""
-		self.parent.set_interface(interface)
+		if self.parent is not None:
+			self.parent.set_interface(interface)
 
-	def send(self, msg):
+	def send(self, msg: Message) -> None:
 		"""Send a message to the UI. Returns the sent message.
 		Must be implemented by each extension class."""
 		pass
 
-	def receive(self, msg, handler):
+	def receive(self, msg: Message, handler: Handler) -> None:
 		"""Called to process a message on the current component.
 		Default implementation displays an error."""
 		handler.log_error(f"unknown message: {msg}")
 
-	def get_id(self):
+	def get_id(self) -> str:
 		"""Return the identifier of the current element."""
 		return self.id
 
-	def make_attr(self, val):
-		"""Prepare a string to displayed as an attribute."""
+	def make_attr(self, val: str) -> str:
+		"""Prepare a string to be displayed as an attribute."""
 		return html.escape(str(val), quote=True)
 
-	def gen_attr(self, out, att, val = None):
+	def gen_attr(self, out: Out, att: str, val: str|None = None):
 		"""Generate an attribute on the given output."""
 		if val is None:
 			out.write(f' {att}')
 		else:
 			out.write(f' {att}="{html.escape(str(val), quote=True)}"')
 
-	def gen_attrs(self, out):
+	def gen_attrs(self, out: Out) -> None:
 		"""Generate common attributes"""
 
 		# generate keys
@@ -315,28 +316,28 @@ class AbstractComponent(Displayable, Subject):
 			else:
 				out.write(f" {att}=\"{self.make_attr(val)}\"")
 
-	def make_keys(self):
+	def make_keys(self) -> None:
 		"""Generate the content of attribute to handle keys."""
 		map = ",".join(f"{{mask: {k.mask}, key: '{k.key}', action: {i} }}" \
 			for (i, k) in enumerate(self.keys))
 		self.set_attr('onkeyup', f'ui_handle_key(this, event, [{map}]);')
 
-	def make_msg(self, type, id=None, nth=None):
-		"""Build a standatd message."""
+	def make_msg(self, type: str, id: str|None = None, nth: int|None = None):
+		"""Build a standard message."""
 		if id is None:
 			id = self.get_id()
-		msg = { "id": id, "type": type }
+		msg: Message = { "id": id, "type": type }
 		if nth is not None:
 			msg["nth"] = nth
 		return msg
 
-	def call(self, fun, args = None):
+	def call(self, fun: str, args: Any = None) -> None:
 		"""Send a message to call a function."""
 		if args is None:
 			args = {}
 		self.send({"type": "call", "fun": fun, "args": args})
 
-	def set_style(self, attr, val):
+	def set_style(self, attr: str, val: str) -> "AbstractComponent":
 		"""Send a message to set a style. Return component itself for
 		chaining at compilation time."""
 		self.style[attr] = val
@@ -349,14 +350,14 @@ class AbstractComponent(Displayable, Subject):
 			})
 		return self
 
-	def get_style(self, attr, default=None):
+	def get_style(self, attr: str, default: str|None = None) -> str|None:
 		"""Get a style. None if not set."""
 		try:
 			return self.style[attr]
 		except KeyError:
 			return default
 
-	def set_attr(self, attr, val=None, id=None):
+	def set_attr(self, attr: str, val: str|None = None, id: str|None = None) -> "AbstractComponent":
 		"""Set the value of an attribute of the current component. If on line,
 		propagate the schange to the remote page. Return component itself
 		for chaining at creation time."""
@@ -371,7 +372,7 @@ class AbstractComponent(Displayable, Subject):
 				"val": val if val is not None else ""})
 		return self
 
-	def set_attr_async(self, attr, val = None):
+	def set_attr_async(self, attr: str, val: str|None = None) -> None:
 		"""Set an attribute for the current component. Do not propagate
 		this modificaton to the online page.
 
@@ -380,7 +381,7 @@ class AbstractComponent(Displayable, Subject):
 		# TODO: maybe obsolete.
 		self.attrs[attr] = val
 
-	def get_attr(self, attr, default=None):
+	def get_attr(self, attr: str, default: str|None = None) -> str|None:
 		"""Get the value of an attribute. Return default if the attribute is
 		not defined (default to None)."""
 		try:
@@ -388,7 +389,7 @@ class AbstractComponent(Displayable, Subject):
 		except KeyError:
 			return default
 
-	def remove_attr(self, attr, id=None):
+	def remove_attr(self, attr: str, id: str|None = None) -> None:
 		"""Remove an attribute of the current component. If on line, propagate
 		the modification to the remote page."""
 		try:
@@ -400,7 +401,7 @@ class AbstractComponent(Displayable, Subject):
 		except KeyError:
 			pass
 
-	def remove_attr_async(self, attr):
+	def remove_attr_async(self, attr: str) -> None:
 		"""Remove an attribute of the current component. No propagation is
 		performed to the remote page."""
 		# TODO: maybe obsolete
@@ -411,7 +412,7 @@ class AbstractComponent(Displayable, Subject):
 		except KeyError:
 			pass
 
-	def append_content(self, content, id=None):
+	def append_content(self, content: Content, id: str|None = None) -> None:
 		"""Append content to the current element. Content may be text or
 		a component (that will be generated in this case)."""
 		if id is None:
@@ -420,7 +421,7 @@ class AbstractComponent(Displayable, Subject):
 		self.send(msg)
 		msg['content'] = self.gen_as_text(content)
 
-	def set_content(self, content, id=None):
+	def set_content(self, content: Content, id: str|None = None) -> None:
 		"""Change the content of an element. Content may be string or component."""
 		if id is None:
 			id = self.get_id()
@@ -428,7 +429,7 @@ class AbstractComponent(Displayable, Subject):
 		self.send(msg)
 		msg['content'] = self.gen_as_text(content)
 
-	def insert_content(self, content, pos, id=None):
+	def insert_content(self, content: Content, pos: int, id: str|None = None) -> None:
 		"""Insert the given content into the current element at the
 		given position. Content may be text or a component."""
 		if id is None:
@@ -441,11 +442,11 @@ class AbstractComponent(Displayable, Subject):
 		self.send(msg)
 		msg['content'] = self.gen_as_text(content)
 
-	def clear_content(self):
+	def clear_content(self) -> None:
 		"""Clear the content of the component."""
 		self.send({ "type": "clear", "id": self.get_id()})
 
-	def remove_content(self, pos, id=None):
+	def remove_content(self, pos: int, id: str|None = None) -> None:
 		"""Remove a child at given index from the current component."""
 		if id is None:
 			id = self.get_id()
@@ -455,7 +456,7 @@ class AbstractComponent(Displayable, Subject):
 			"pos": pos
 		})
 
-	def gen_as_text(self, content):
+	def gen_as_text(self, content: Content) -> str:
 		"""Generate the given component as a text."""
 		if isinstance(content, str):
 			return content
@@ -468,7 +469,7 @@ class AbstractComponent(Displayable, Subject):
 				content.gen(buf)
 		return str(buf)
 
-	def add_class(self, cls, id=None, nth=-1):
+	def add_class(self, cls: str, id: str|None = None, nth: int = -1) -> "AbstractComponent":
 		"""Add a class of the component. Return itself for chaining at
 		creation time."""
 		if id is None:
@@ -480,7 +481,7 @@ class AbstractComponent(Displayable, Subject):
 			self.send({"type": "add-class", "id": id, "nth": nth, "class": cls})
 		return self
 
-	def has_class(self, cls):
+	def has_class(self, cls: str) -> bool:
 		"""Test if the class is already set."""
 		return cls in self.classes
 
@@ -494,112 +495,115 @@ class AbstractComponent(Displayable, Subject):
 		if self.online():
 			self.send({"type": "remove-class", "id": id, "nth": nth, "class": cls})
 
-	def set_top_class(self, cls):
+	def set_top_class(self, cls: str) -> None:
 		"""Customize the component as a top component with the given class. The
 		default implementation applies the style to the page."""
 		self.get_page().add_class(cls)
 
-	def get_config(self, key=None, default=None):
+	def get_config(self, key: str, default: Any|None = None) -> Any|None:
 		"""Get the global configuration or the configuration matching the key."""
-		return self.parent.get_config(key, default)
+		if self.parent is None:
+			return default
+		else:
+			return self.parent.get_config(key, default)
 
-	def __str__(self):
+	def __str__(self) -> str:
 		try:
 			return f"<component {self.get_id()}:{self.__class__}>"
 		except AttributeError:
 			return "<page>"
 
-	def is_enabled(self):
+	def is_enabled(self) -> bool:
 		"""Test if the component is enabled. Default implementation returns True."""
 		return True
 
-	def enable(self):
+	def enable(self) -> None:
 		"""Called to enable the component. Default implementation does nothing."""
 		pass
 
-	def disable(self):
+	def disable(self) -> None:
 		"""Called to disable the component. Default implementation does nothing."""
 		pass
 
-	def set_enabled(self, enabled):
+	def set_enabled(self, enabled: bool) -> None:
 		"""Enable/disable according to the enabled parameter."""
 		if enabled:
 			self.enable()
 		else:
 			self.disable()
 
-	def grab_focus(self, **args):
+	def grab_focus(self, **args) -> None:
 		"""Grab focus on this component."""
 		self.send(self.make_msg("grab-focus", **args))
 
-	def find_next_focus(self, component=None):
+	def find_next_focus(self,
+		component: "AbstractComponent|None" = None
+	) -> "AbstractComponent|None":
 		"""Lookup for focus following the passed component (if any) or for the
 		current component. Returns the next component for focus or None
 		(default implementation)."""
 		return None
 
-	def next_focus(self):
+	def next_focus(self) -> None:
 		"""Pass focus to the next componen (if any). Default implementation
 		asks parent for next component."""
-		next = self.parent.find_next_focus(self)
-		if next is not None:
-			next.grab_focus()
+		if self.parent is not None:
+			next = self.parent.find_next_focus(self)
+			if next is not None:
+				next.grab_focus()
 
 
 class Component(AbstractComponent, Receiver):
 	"""Component to build a user-interface. A component may be displayed
 	but is also interactive requiring to have a link with the page."""
 
-	def __init__(self, model):
+	def __init__(self, model: Model):
 		AbstractComponent.__init__(self)
 		self.model = model
-		self.weight = None
+		self.weight: None|tuple[int, int] = None
 		self.shown = False
 
-	def release(self):
+	def release(self) -> None:
 		"""Called to inform the component that it is no more used.
 		Default implementation does nothing."""
 		pass
 
-	def get_model(self):
+	def get_model(self) -> Model:
 		"""Get the model of the component."""
 		return self.model
 
-	def get_id(self):
+	def get_id(self) -> str:
 		"""Get the unique identifier (string) of the component in the page."""
 		return self.id
 
-	def get_page(self):
-		"""Get the page containing the component."""
-		return self.page
-
-	def get_context(self):
+	def get_context(self) -> Context:
 		"""Get the context of the page. One of Context.XXX enumeration value."""
 		return Context.NONE
 
-	def get_children(self):
+	def get_children(self) -> "list[Component]":
 		return []
 
-	def send(self, msg):
+	def send(self, msg: Message) -> None:
 		"""Send a message to the UI."""
+		assert self.page is not None
 		self.page.messages.append(msg)
 
 	# !!CHECK!! check usage! Seems deprecated.
-	def send_classes(self, classes, id = None):
+	def send_classes(self, classes: list[str], id: str|None = None) -> None:
 		"""Set the classes of a component."""
 		if id is None:
 			id = self.id
 		self.send({"type": "set-class", "id": id, "classes": " ".join(classes)})
 
-	def expands_horizontal(self):
+	def expands_horizontal(self) -> bool:
 		"""Return true to support horizontal expansion."""
 		return False
 
-	def expands_vertical(self):
+	def expands_vertical(self) -> bool:
 		"""Return true to support vertical expansion."""
 		return False
 
-	def get_weight(self):
+	def get_weight(self) -> tuple[int, int]:
 		"""Get the weight of the component. This may be used for assigning
 		space in collection of component like HGroup or VGroup.
 
@@ -612,46 +616,48 @@ class Component(AbstractComponent, Receiver):
 			self.weight = (self.weight, self.weight)
 		return self.weight
 
-	def set_weight(self, weight):
+	def set_weight(self, weight: tuple[int, int]|int) -> "Component":
 		"""Change the weight of the component. Only used at build time.
 		Weight may be an integer or a pair (x weight, y weight).
 		Return self and so can be chained."""
+		if isinstance(weight, int):
+			weight = (weight, weight)
 		self.weight = weight
 		return self
 
-	def finalize(self, page):
+	def finalize(self, page: "Page") -> None:
 		"""Called to let component declare additional resources when
 		added to a page."""
 		page.on_add(self)
 		page.register_receiver(self)
 
-	def on_show(self):
+	def on_show(self) -> None:
 		"""Called when the component is shown. The default implementation does nothing."""
 		self.shown = True
 
-	def on_hide(self):
+	def on_hide(self) -> None:
 		"""Called when the component is hidden."""
 		self.shown = False
 
-	def show(self):
+	def show(self) -> "Component":
 		"""Show the current item and return itself."""
 		if not self.shown:
 			self.on_show()
 			self.remove_class("hidden")
 		return self
 
-	def hide(self):
+	def hide(self) -> "Component":
 		"""Hide the current item and return itself."""
 		if self.shown:
 			self.on_hide()
 			self.add_class("hidden")
 		return self
 
-	def is_shown(self):
+	def is_shown(self) -> bool:
 		"""Test if the current component is shown."""
 		return self.shown
 
-	def receive(self, msg, handler):
+	def receive(self, msg: Message, handler: Handler) -> None:
 		if msg["action"] == "key":
 			self.keys[msg["idx"]].trigger(self)
 		else:
@@ -663,20 +669,20 @@ class ParentComponent(Component):
 	components. All components are contained in a parent
 	component."""
 
-	def __init__(self, model):
+	def __init__(self, model: Model):
 		Component.__init__(self, model)
 
-	def remap_child(self, child):
+	def remap_child(self, child: list[Component]):
 		"""Function to call to signal that mapping properties of a child
 		changed. Default implementation does nothing."""
 		pass
 
-	def show_last(self):
+	def show_last(self) -> None:
 		"""If the current element is a container, show its last item.
 		Default implementation does nothing."""
 		pass
 
-	def show_child(self, child):
+	def show_child(self, child: Component) -> None:
 		"""If the current element is a container, ensure that the child is visible.
 		Default implementation does nothing."""
 		pass
@@ -685,16 +691,16 @@ class ParentComponent(Component):
 class PageObserver:
 	"""Observer of events of a page."""
 
-	def on_open(self, page):
+	def on_open(self, page: "Page") -> None:
 		"""Called when the page is opened."""
 		pass
 
-	def on_receive(self, page, msg):
+	def on_receive(self, page: "Page", msg: Message) -> None:
 		"""Called when the page receive a message.
 		Return True to stop propagation."""
 		pass
 
-	def on_close(self, page):
+	def on_close(self, page: "Page") -> None:
 		"""Called when the page is closed."""
 		pass
 
@@ -706,6 +712,7 @@ class Page(AbstractComponent):
 		"""Management of asynchronous to get sizes."""
 
 		def __init__(self, page: "Page", id: str):
+			assert isinstance(id, str)
 			self.page = page
 			self.id = id
 			self.width = -1
@@ -735,8 +742,8 @@ class Page(AbstractComponent):
 		title = None,
 		style = "default.css",
 		theme = "basic",
-		interface=STANDARD_INTERFACE
-	):
+		interface=Interface.STD
+	) -> None:
 		"""Build a new page.
 
 		Parameters:
@@ -748,27 +755,27 @@ class Page(AbstractComponent):
 		* title -- title of the page.
 		"""
 		AbstractComponent.__init__(self)
-		self.messages = []
+		self.messages: list[Message] = []
 		self.is_online = False
 		self.parent = parent
 		self.app = app
 		self.title = title
-		self.session = None
-		self.main = None
+		self.session: Session|None = None
+		self.main: Component|None = None
 		self.base_style = style
 		self.timeout_thread = None
-		self.hidden = []
+		self.hidden: list[Component] = []
 		self.interface = interface
 		self.manager = None
-		self.style_paths = []
+		self.style_paths: list[str] = []
 		self.focus_id = None
 		#self.set_attr("onbeforeunload", "ui_close();")
 		#self.set_attr("onload", 'ui_hi();')
 		self.set_attr("onfocusin", "ui_on_focus(event);")
 		self.set_attr("onresize", "ui_resize();")
-		self.deferred_scripts = None
+		self.deferred_scripts: list[str] = []
 		self.uuid = str(uuid.uuid4())
-		self.size_map: dict[str, SizeMan] = {}
+		self.size_map: dict[str, "Page.SizeMan"] = {}
 		self.receiver_map: dict[str, Receiver] = {}
 
 		# set up manage functions
@@ -776,8 +783,11 @@ class Page(AbstractComponent):
 			self.focus_id = msg["target"]
 		def resize(msg: Message) -> None:
 			self.size_map = { }
+		def close(msg: Message) -> None:
+			assert self.session is not None
+			self.session.schedule(CLOSE_DELAY, self._delayed_close)
 		self.manage_map: dict[str, Callable[[Message], None]] = {
-			"close": lambda msg: self.session.schedule(CLOSE_DELAY, self._delayed_close),
+			"close": close,
 			"focus": set_focus,
 			"hi": lambda msg: None,
 			"resize": resize,
@@ -794,8 +804,8 @@ class Page(AbstractComponent):
 		if main is not None:
 			self.set_main(main)
 		else:
-			self.models = {}
-			self.components = {}
+			self.models: dict[Model, int] = {}
+			self.components: dict[str, Component] = {}
 		self.add_model(theme)
 
 	def register_receiver(self, receiver: Receiver) -> None:
@@ -809,6 +819,7 @@ class Page(AbstractComponent):
 	def get_size(self, fun: SizeFun, id: str = "") -> None:
 		"""In asynchronous way, ask for size of the component with provided ID.
 		As soon as size is available, fun(width, height) is called."""
+		assert isinstance(id, str)
 		try:
 			man = self.size_map[id]
 		except KeyError:
@@ -816,11 +827,11 @@ class Page(AbstractComponent):
 			self.size_map[id] = man
 		man.get_size(fun)
 
-	def get_uuid(self):
+	def get_uuid(self) -> str:
 		"""Get unique identifier for the page."""
 		return self.uuid
 
-	def get_focus(self):
+	def get_focus(self) -> None|AbstractComponent:
 		"""Get the element that gets the focus. None if no one has the focus."""
 		if self.focus_id is None:
 			return None
@@ -834,63 +845,69 @@ class Page(AbstractComponent):
 			except (ValueError, KeyError):
 				return None
 
-	def find_next_focus(self, component=None):
+	def find_next_focus(self, component: AbstractComponent|None = None) -> AbstractComponent|None:
+		assert self.main is not None
 		return self.main.find_next_focus()
 
-	def next_focus(self):
+	def next_focus(self) -> None:
 		"""Pass focus to next element."""
+		assert self.main is not None
 		current = self.get_focus()
 		if current is None:
 			self.main.next_focus()
 		else:
 			current.next_focus()
 
-	def get_theme(self):
+	def get_theme(self) -> "Theme":
 		"""Get the current theme of the page."""
 		return self.theme
 
-	def get_interface(self):
+	def get_interface(self) -> Interface:
 		return self.interface
 
-	def set_interface(self, interface):
+	def set_interface(self, interface: Interface) -> None:
 		self.interface = interface
 
-	def online(self):
+	def online(self) -> bool:
 		"""Test if the current page is online.
 		Must be implemented by each extension class."""
 		return self.is_online
 
-	def get_session(self):
+	def get_session(self) -> "Session":
 		"""Get the current session."""
+		assert self.session is not None
 		return self.session
 
-	def get_application(self):
+	def get_application(self) -> "Application":
 		"""Get the application containing the page."""
+		assert self.session is not None
 		return self.session.get_application()
 
-	def get_config(self, key=None, default=None):
+	def get_config(self, key: str, default: Any = None) -> Any:
 		"""Get the global configuration as passed to the run()
 		server command or an item from the global configuration."""
 		return self.app.get_config(key, default)
 
-	def add_style_path(self, path):
+	def add_style_path(self, path: str) -> "Page":
 		"""Add a style path to the generated model."""
 		self.style_paths.append(path)
+		return self
 
-	def add_model(self, model):
+	def add_model(self, model: Model) -> "Page":
 		"""Add a model to the page."""
-		m = model
+		m: Model|None = model
 		while m is not None:
 			try:
 				self.models[m] += 1
-				m = None
+				break
 			except KeyError:
 				self.models[m] = 1
 				if self.online():
 					self.download_model(model)
 				m = m.get_parent()
+		return self
 
-	def download_model(self, model):
+	def download_model(self, model: Model) -> None:
 		"""Update a remote page with the model of a new added component."""
 		script = Buffer()
 		model.gen_script(script)
@@ -904,13 +921,13 @@ class Page(AbstractComponent):
 			"style_paths": model.get_style_paths()
 		})
 
-	def on_add(self, comp):
+	def on_add(self, comp: Component) -> None:
 		"""Called each time a component is added."""
 		comp.page = self
 		self.components[comp.get_id()] = comp
 		self.add_model(comp.get_model())
 
-	def add_hidden(self, comp):
+	def add_hidden(self, comp: Component) -> None:
 		"""Add an hidden component (typically dialog or popup)."""
 		self.hidden.append(comp)
 		comp.parent = self
@@ -918,7 +935,7 @@ class Page(AbstractComponent):
 		if self.online():
 			self.append_content(comp)
 
-	def set_main(self, main):
+	def set_main(self, main: Component) -> "Page":
 		"""Set the main component."""
 
 		# clean old main
@@ -939,36 +956,38 @@ class Page(AbstractComponent):
 		# set additional style
 		main.set_style("flex", "1")
 		main.set_top_class("top-content")
+		return self
 
-	def get_context(self):
+	def get_context(self) -> Context:
 		return Context.MAIN
 
-	def on_remove(self, comp):
+	def on_remove(self, comp: Component) -> None:
 		"""Called each time a component is removed."""
 		m = comp.get_model()
 		self.models[m] -= 1
 		if self.models[m] == 0:
 			del self.models[m]
 
-	def gen_style(self, out):
+	def gen_style(self, out: Out) -> None:
 		"""Generate the style part."""
 		for m in self.models:
 			m.gen_style(out)
 
-	def gen_script(self, out):
+	def gen_script(self, out: Out) -> None:
 		"""Generate the script part."""
 		out.write(f"var ui_page=\"{self.get_id()}\";\n")
 		for m in self.models:
 			m.gen_script(out)
 
-	def gen_content(self, out):
+	def gen_content(self, out: Out) -> None:
 		"""Generate the content."""
+		assert self.main is not None
 		self.main.gen(out)
 		for comp in self.hidden:
 			comp.gen(out)
 		self.is_online = True
 
-	def receive(self, msg, handler):
+	def receive_messages(self, msg: list[Message], handler: Handler) -> list[Message]:
 		"""Called to receive messages and answer. The answer is a
 		possibly list of back messages."""
 
@@ -995,32 +1014,37 @@ class Page(AbstractComponent):
 		self.messages = []
 		return res
 
-	def close(self):
+	def close(self) -> None:
 		"""Called to close the page."""
 		self.send({"type": "quit"})
+		assert self.session is not None
 		self.session.schedule(CLOSE_TIMEOUT, self.close_timeout)
 
-	def close_timeout(self):
+	def close_timeout(self) -> None:
 		"""Manage timeout in case the browser does not answer the quit command."""
 		sleep(CLOSE_TIMEOUT)
 		print("Close timeout!")
 		self.on_close()
 
-	def on_close(self):
+	def on_close(self) -> None:
 		"""Called when a closure message is received from the client."""
 		for obs in self.filter_observers(PageObserver):
 			obs.on_close(self)
+		assert self.session is not None
 		self.session.remove_page(self)
-		if self.parent is not None:
-			self.parent.on_close()
+		# seems deprecated
+		#if self.parent is not None:
+		#	self.parent.on_close()
 
-	def on_hide(self):
-		self.main.on_hide()
+	def on_hide(self) -> None:
+		if self.main is not None:
+			self.main.on_hide()
 
-	def on_show(self):
-		self.main.on_show()
+	def on_show(self) -> None:
+		if self.main is not None:
+			self.main.on_show()
 
-	def manage(self, msg, handler):
+	def manage(self, msg: Message, handler: Handler) -> None:
 		"""Manage window messages."""
 
 		# observers turn
@@ -1037,13 +1061,14 @@ class Page(AbstractComponent):
 			return
 		fun(msg)
 
-	def _delayed_close(self):
+	def _delayed_close(self) -> None:
 		"""Called to manage a delayed to support reload."""
+		assert self.session is not None
 		now = time.time()
 		if now - self.session.last > CLOSE_DELAY:
 			self.on_close()
 
-	def gen_script_paths(self, out):
+	def gen_script_paths(self, out: Out) -> None:
 		"""Called to generate linked scripts."""
 		ss = ["orchid.js"]
 		for m in self.models:
@@ -1053,7 +1078,7 @@ class Page(AbstractComponent):
 		for s in ss:
 			out.write(f'<script src="{s}"></script>\n')
 
-	def gen_style_paths(self, out):
+	def gen_style_paths(self, out: Out) -> None:
 		"""Called to generate linked CSS."""
 		ss = [self.base_style]
 		for m in self.models:
@@ -1065,16 +1090,17 @@ class Page(AbstractComponent):
 		for s in ss:
 			out.write(f'<link rel="stylesheet" href="{s}"/>\n')
 
-	def open(self, page):
+	def open(self, page: "Page") -> None:
 		"""Change page to the given page."""
+		assert self.session is not None
 		self.session.add_page(page)
-		self.page.messages.append({
+		self.messages.append({
 			"type": "call",
 			"fun": "ui_open",
 			"args": f"/_/{page.get_id()}"
 		})
 
-	def gen_title(self, out):
+	def gen_title(self, out: Out) -> None:
 		if self.title is not None:
 			text = self.title
 		elif self.app is not None:
@@ -1083,11 +1109,11 @@ class Page(AbstractComponent):
 			text = "No Title"
 		out.write(text)
 
-	def send(self, msg):
+	def send(self, msg: Message) -> None:
 		"""Send a message to the UI."""
 		self.messages.append(msg)
 
-	def defer_script(self, script):
+	def defer_script(self, script: str) -> None:
 		"""Add a script to the end of the page."""
 		self.deferred_scripts.append(script)
 
@@ -1203,6 +1229,10 @@ class Session:
 		if self.timeout:
 			self.timeout_task = man.schedule(self.timeout, self.check_timeout)
 
+	def first(self):
+		"""Get the first page of the session."""
+		return self.app.first()
+
 	def schedule(self, delay, fun):
 		"""Schedule to call fun in delay seconds."""
 		self.man.schedule(delay, fun)
@@ -1220,6 +1250,7 @@ class Session:
 		return self.last
 
 	def add_page(self, page):
+		assert page is not None
 		"""Record a page to belong to the session."""
 		self.pages.append(page)
 		page.session = self
@@ -1260,7 +1291,8 @@ class Session:
 
 	def get_index(self):
 		"""Get the index page for this session."""
-		page = self.app.first()
+		page = self.first()
+		assert page is not None
 		self.add_page(page)
 		return page
 
@@ -1295,17 +1327,6 @@ class Session:
 						self.timeout - (now - self.last),
 						self.check_timeout
 					)
-
-	#def wait_for_closure(self):
-	#	"""Start a timer to check if it is really a closure."""
-	#	self.man.schedule(3, self.check_closure)
-
-	#def check_closure(self):
-	#	"""Check if the sessionn is really closed after an UI close signal
-	#	(and is not a reload)."""
-	#	now = time.time()
-	#	if now - self.last > 3:
-	#		self.release()
 
 
 class Application:
@@ -1366,6 +1387,9 @@ class Application:
 		self.session_cons = session
 		self.manager = None
 		self.file_map = {}
+
+	def __str__(self) -> str:
+		return f"<app {self.name}>"
 
 	def run(self, **args):
 		"""Run the server for the application.
@@ -1507,8 +1531,8 @@ class Theme(Model):
 		parent = None,
 		style = "",
 		script = "",
-		style_paths = None,
-		script_paths = None
+		style_paths = [],
+		script_paths = []
 	):
 		Model.__init__(self, name, parent, style, script, style_paths, script_paths)
 

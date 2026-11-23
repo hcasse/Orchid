@@ -16,7 +16,7 @@ class MyPage(orc.Page):
 					orc.Button(label="ok"),
 					orc.Label("align top"),
 					orc.Button(label="ko"),
-					orc.Label(orc.AssetImage("orchid.svg", width=32))
+					orc.Label(orc.AssetImage("images/orchid.svg", width=32))
 				], align=orc.Align.TOP),
 
 				orc.HGroup([
@@ -24,7 +24,7 @@ class MyPage(orc.Page):
 					orc.Button(label="ok"),
 					orc.Label("align bottom"),
 					orc.Button(label="ko"),
-					orc.Label(orc.AssetImage("orchid.svg", width=32))
+					orc.Label(orc.AssetImage("images/orchid.svg", width=32))
 				], align=orc.Align.BOTTOM),
 
 				orc.HGroup([
@@ -32,7 +32,7 @@ class MyPage(orc.Page):
 					orc.Button(label="ok"),
 					orc.Label("align center"),
 					orc.Button(label="ko"),
-					orc.Label(orc.AssetImage("orchid.svg", width=32))
+					orc.Label(orc.AssetImage("images/orchid.svg", width=32))
 				], align=orc.Align.CENTER),
 
 				orc.HGroup([
@@ -40,7 +40,7 @@ class MyPage(orc.Page):
 					orc.Button(label="ok"),
 					orc.Label("align justify"),
 					orc.Button(label="ko"),
-					orc.Label(orc.AssetImage("orchid.svg", width=32))
+					orc.Label(orc.AssetImage("images/orchid.svg", width=32))
 				], align=orc.Align.JUSTIFY),
 
 				orc.HGroup([
@@ -50,7 +50,7 @@ class MyPage(orc.Page):
 						orc.Button(label="ok"),
 						orc.Label("align left"),
 						orc.Button(label="ko"),
-						orc.Label(orc.AssetImage("orchid.svg", width=32))
+						orc.Label(orc.AssetImage("images/orchid.svg", width=32))
 					], align=orc.Align.LEFT),
 
 					orc.VGroup([
@@ -58,7 +58,7 @@ class MyPage(orc.Page):
 						orc.Button(label="ok"),
 						orc.Label("align right"),
 						orc.Button(label="ko"),
-						orc.Label(orc.AssetImage("orchid.svg", width=32))
+						orc.Label(orc.AssetImage("images/orchid.svg", width=32))
 					], align=orc.Align.RIGHT),
 
 					orc.VGroup([
@@ -66,7 +66,7 @@ class MyPage(orc.Page):
 						orc.Button(label="ok"),
 						orc.Label("align center"),
 						orc.Button(label="ko"),
-						orc.Label(orc.AssetImage("orchid.svg", width=32))
+						orc.Label(orc.AssetImage("images/orchid.svg", width=32))
 					], align=orc.Align.CENTER),
 
 					orc.VGroup([
@@ -74,7 +74,7 @@ class MyPage(orc.Page):
 						orc.Button(label="ok"),
 						orc.Label("align justify"),
 						orc.Button(label="ko"),
-						orc.Label(orc.AssetImage("orchid.svg", width=32))
+						orc.Label(orc.AssetImage("images/orchid.svg", width=32))
 					], align=orc.Align.JUSTIFY)
 				])
 
@@ -82,5 +82,5 @@ class MyPage(orc.Page):
 			app = app
 		)
 
-orc.Application("Group Align Test", first=MyPage).run()
+orc.Application("Group Align Test", first=MyPage).run(debug = True)
 

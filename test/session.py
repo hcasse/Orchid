@@ -12,7 +12,7 @@ class MySession(orc.Session):
 		self.cnt = 0
 		self.label = None
 
-	def get_index(self):
+	def first(self):
 		self.label = orc.Label("0")
 		return orc.Page(
 			orc.VGroup([

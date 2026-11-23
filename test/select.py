@@ -26,7 +26,7 @@ class MyPage(orc.Page):
 					orc.Button("Choices 1", on_click=self.set_choice1),
 					orc.Button("Choices 2", on_click=self.set_choice2),
 					orc.Button("Append", on_click=self.do_append),
-					orc.Button("Remvoe last", on_click=self.do_remove)
+					orc.Button("Remove last", on_click=self.do_remove)
 				]),
 				self.select
 			]),

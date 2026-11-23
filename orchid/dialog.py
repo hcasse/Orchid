@@ -145,10 +145,12 @@ dialog {
 		return title
 
 	def get_interface(self) -> Interface:
-		if self.interface is None:
-			return self.parent.get_interface()
-		else:
+		if self.interface is not None:
 			return self.interface
+		elif self.parent is None:
+			return Interface.STD
+		else:
+			return self.parent.get_interface()
 
 	def set_interface(self, interface: Interface) -> None:
 		"""Set the interface used by the dialog."""

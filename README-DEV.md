@@ -17,3 +17,8 @@ Use one of the test script in `test` directory.
 [ ] Support for theme: https://github.com/SebastJava/mint-yz-theme/tree/master
 
 [ ] Use only mechanism of type="call" for Orchid function calls (faster, simpler).
+
+[ ] Support environment variable ORCHID_DEBUG=yes to enable debugging.
+
+[ ] Support clicking in proposals.
+

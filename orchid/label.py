@@ -20,7 +20,7 @@
 from orchid.base import Component, Model, Displayable, Timer, Page
 from orchid.image import Image, make as make_image
 from orchid.text import Text, make as make_text
-from orchid.util import ProxyInterface, STANDARD_INTERFACE, Buffer, Out
+from orchid.util import ProxyInterface, STANDARD_INTERFACE, Buffer, Out, Interface
 
 class Label(Component):
 	"""Component displaying the given content that may be plain or an instance of Displayable."""
@@ -88,17 +88,35 @@ class Banner(Component):
 		out.write('<div')
 		self.gen_attrs(out)
 		out.write('>')
-		out.write(self.text)
+		self.text.gen(out)
 		out.write('</div>\n')
 
 
-class MessageLabel(Label, ProxyInterface):
-	"""This label is dedicated to display user messages. It implements Interface
-	and can also display errors from a list of predicates.
+class MessageLabel(Label):
+	"""This label is dedicated to display user messages. It provides an Interface
+	implementation that can also display errors from a list of predicates.
 
 	If time is non-zero, the info messages are displayed during the provided time
 	in ms.
 	"""
+
+	class MyInterface(ProxyInterface):
+
+		def __init__(self,
+			label: "MessageLabel",
+			interface: Interface = Interface.STD
+		):
+			ProxyInterface.__init__(self, interface)
+			self.label = label
+
+		def show_error(self, message: Text):
+			self.label.show_error(message)
+
+		def show_warning(self, message: Text):
+			self.label.show_warning(message)
+
+		def show_info(self, message: Text):
+			self.label.show_info(message)
 
 	def __init__(self,
 		preds = [],
@@ -107,12 +125,19 @@ class MessageLabel(Label, ProxyInterface):
 		time = 0
 	):
 		Label.__init__(self, content)
-		ProxyInterface.__init__(self, interface)
 		self.add_class("message-label")
 		self.last_cls: str|None = None
 		self.preds = preds
 		self.time = time
 		self.timer: None|Timer = None
+		self.interface = interface
+		self.proxy: "MessageLabel.MyInterface|None" = None
+
+	def as_interface(self) -> Interface:
+		"""Use the label to display message from the interface."""
+		if self.proxy is None:
+			self.proxy = self.MyInterface(self.interface)
+		return self.proxy
 
 	def finalize(self, page: Page) -> None:
 		Label.finalize(self, page)

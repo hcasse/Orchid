@@ -405,11 +405,14 @@ class RangeField(Field):
 		self.gen_attr(out, "max", self.max)
 
 
-SELECT_MODEL = Model(
+class Select(Component, LabelledField):
+	"""Field to select from a list."""
+
+	MODEL = Model(
 		"select-model",
 		script = """
 function select_choose(m) {
-	let comp = document.getElementById(m.idx);
+	let comp = document.getElementById(m.id);
 	comp.selectedIndex = m.id;
 }
 
@@ -419,16 +422,20 @@ function select_on_choose(elt) {
 """
 	)
 
-class Select(Component, LabelledField):
-	"""Field to select from a list."""
-
-	def __init__(self, choices=None, choice=0, label=None, enabled=True, \
-	size=None, help=None, var=None):
+	def __init__(self,
+		choices=None,
+		choice: int = 0,
+		label: str|None = None,
+		enabled: bool = True,
+		size: int|None = None,
+		help: str|None = None,
+		var: Var|None = None
+	):
 		"""Build a select field. One of parameter choices or var must be given.
 		If var is given, it must have an enumeration type. Otherwise choices
 		must be a list of choices (converted to string with str()) or variable
 		with previous conditions."""
-		Component.__init__(self, SELECT_MODEL)
+		Component.__init__(self, self.MODEL)
 		if isinstance(choices, Var):
 			var = choices
 		if var is not None:

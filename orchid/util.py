@@ -23,7 +23,7 @@ import xml.sax.saxutils
 import sys
 import threading
 import time
-from typing import IO
+from typing import IO, ClassVar
 
 class Buffer:
 	"""Text buffer supporting write function."""
@@ -52,6 +52,8 @@ class Interface:
 	allows to display messages and to ask the user for information.
 	The way these information is really implemented depends on the
 	application itself."""
+	NULL: ClassVar["Interface"]
+	STD: ClassVar["Interface"]
 
 	def clear_message(self):
 		"""Clear the last message."""
@@ -101,7 +103,9 @@ class StandardInterface(Interface):
 	def show_error(self, message):
 		sys.stderr.write(f"ERROR: {message}\n")
 
-STANDARD_INTERFACE = StandardInterface()
+Interface.NULL = Interface()
+Interface.STD = StandardInterface()
+STANDARD_INTERFACE = Interface.NULL
 
 class ProxyInterface(Interface):
 	"""Interface redirecting the calls to another interface. Useful to specialize
