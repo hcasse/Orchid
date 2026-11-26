@@ -12,8 +12,12 @@ autodoc:
 
 SOURCES = \
 	orchid/base.py \
+	orchid/console.py \
+	orchid/control.py \
 	orchid/dialog.py \
 	orchid/doc.py \
+	orchid/editor.py \
+	orchid/mind.py \
 	orchid/server.py
 
 type:

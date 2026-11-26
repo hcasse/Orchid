@@ -24,63 +24,72 @@ actions applies. This structure may also be used to provide external interface
 to the application."""
 
 import re
+from typing import Any, Callable, Iterator
 
-from orchid.util import Subject, Observer
+from orchid.image import AbstractImage
+from orchid.util import Subject, Observer, Interface
 
-def is_python_type(t):
+type ParserFun = Callable[[str], Any]
+type AsTextFun = Callable[[Any], str]
+type PredFun = Callable[[], bool]
+
+def is_python_type(t: type) -> bool:
 	return isinstance(t, type)
 
 class Type:
 	"""Represent a type."""
 	MAP: dict[type, "Type"] = {}
 
-	def __init__(self):
-		self.type = None
-		self.null = None
+	def __init__(self) -> None:
+		self.type: type|None = None
+		self.null: Any = None
 
-	def get_null(self):
+	def get_null(self) -> Any:
 		"""Get the null value."""
 		return self.null
 
-	def parse(self, text):
+	def parse(self, text: str) -> Any:
 		"""Parse a value of the type as a text.
 		Return the value or None if the parsing fails."""
 		return None
 
-	def as_text(self, value):
+	def as_text(self, value: Any) -> str:
 		"""Transform the value of the type as text.
 		Default implementation use str()."""
 		return str(value)
 
 	@staticmethod
-	def record(type, object):
-		Type.MAP[type] = object
+	def record(t: type, object: "Type"):
+		Type.MAP[t] = object
 
 	@staticmethod
-	def find(type):
+	def find(t: type) -> "Type|None":
 		try:
-			return Type.MAP[type]
+			return Type.MAP[t]
 		except KeyError:
 			return None
+
 
 class BaseType(Type):
 	"""Type for Python base types."""
 
-	def __init__(self, type, null, parser=None):
+	def __init__(self, t: type, null: Any, parser: ParserFun|None = None):
 		Type.__init__(self)
-		self.type = type
+		self.type = t
 		self.null = null
 		self.parser = parser
-		self.record(type, self)
+		self.record(t, self)
 
 	def parse(self, text):
+		assert self.parser is not None
 		return self.parser(text)
 
 	def __str__(self):
 		return str(self.type)
 
-def parse_bool(text):
-	text = text.lowercase()
+
+def parse_bool(text: str) -> bool|None:
+	text = text.lower()
 	if text in ["true", "on", "yes"]:
 		return True
 	elif text in ["false", "off", "no"]:
@@ -88,42 +97,45 @@ def parse_bool(text):
 	else:
 		return None
 
+
 class ListType(Type):
 	"""Type for lists."""
 
-	def __init__(self, item_type):
+	def __init__(self, item_type: Type):
 		Type.__init__(self)
 		self.type = list
 		self.null = []
 		self.item_type = item_type
 
-	def get_item_type(self):
+	def get_item_type(self) -> Type:
 		"""Get the type of items in the list."""
-		return self.get_item_type
+		return self.item_type
 
-	def get_null(self):
+	def get_null(self) -> Any:
 		return []
+
 
 class SetType(Type):
 	"""Type for sets."""
 
-	def __init__(self, item_type):
+	def __init__(self, item_type: Type):
 		Type.__init__(self)
 		self.type = set
 		self.null = set()
 		self.item_type = item_type
 
-	def get_item_type(self):
+	def get_item_type(self) -> Type:
 		"""Get the type of items in the list."""
-		return self.get_item_type
+		return self.item_type
 
-	def get_null(self):
+	def get_null(self) -> Any:
 		return set()
+
 
 class EnumType(Type):
 	"""Type for enumerated values."""
 
-	def __init__(self, values, null=None):
+	def __init__(self, values: list[Any], null: Any = None):
 		assert len(values) >= 1
 		Type.__init__(self)
 		self.values = values
@@ -132,20 +144,20 @@ class EnumType(Type):
 			null = values[0]
 		self.null = 0
 
-	def labelFor(self, i):
+	def labelFor(self, i: int) -> Any:
 		return self.values[i]
 
-	def indexOf(self, value):
+	def indexOf(self, value: str) -> Any:
 		return self.values.index(value)
 
-	def get_values(self):
+	def get_values(self) -> list[Any]:
 		return self.values
 
 
 class RangeType(Type):
 	"""Type for a range."""
 
-	def __init__(self, min, max, null=None):
+	def __init__(self, min: Any, max: Any, null: Any = None):
 		assert min <= max
 		Type.__init__(self)
 		self.min = min
@@ -154,6 +166,7 @@ class RangeType(Type):
 		if null is None:
 			null = min
 		self.null = null
+
 
 class Types:
 	"""Record all existing types."""
@@ -167,33 +180,35 @@ class Types:
 	RANGE = RangeType
 
 	@staticmethod
-	def list(item_type):
-		"""Build a list type with given item type."""
-		return ListType(item_type)
-
-	@staticmethod
-	def enum(values, null=None):
+	def enum(values: list[str], null: Any = None) -> EnumType:
 		"""Build an enumeration type with the given values."""
 		return EnumType(values, null=null)
 
 	@staticmethod
-	def range(min, max, null=None):
+	def list(item_type: Type) -> ListType:
+		"""Build a list type with given item type."""
+		return ListType(item_type)
+
+	@staticmethod
+	def range(min: Any, max: Any, null: Any = None) -> RangeType:
 		"""Build a range type in [min, max] interval."""
 		return RangeType(min, max, null=null)
 
 	@staticmethod
-	def set(item_type):
+	def set(item_type: Type) -> SetType:
 		"""Build a set type with the given element type."""
 		return SetType(item_type)
 
 	@staticmethod
-	def of(x):
+	def of(x) -> Type:
 		"""Get the mind type for x. x may be one of:
 		* Python's type.
 		* Mind type.
 		* oteher object which type will be determined."""
 		if isinstance(x, type):
-			return Type.find(type)
+			t = Type.find(type)
+			assert t is not None
+			return t
 		elif isinstance(x, Type):
 			return x
 		elif isinstance(x, list):
@@ -207,25 +222,27 @@ class Types:
 			else:
 				return SetType(Types.of(next(iter(x))))
 		else:
-			return Type.find(x.__class__)
+			t = Type.find(x.__class__)
+			assert t is not None
+			return t
 
 
 class EntityObserver(Observer):
 	"""Entity to detect changes in label, help, doc or icon."""
 
-	def on_label_change(self, new_label):
+	def on_label_change(self, new_label: str) -> None:
 		"""Called when the label is changed."""
 		pass
 
-	def on_help_change(self, new_help):
+	def on_help_change(self, new_help: str) -> None:
 		"""Called when the help is changed."""
 		pass
 
-	def on_doc_change(self, new_doc):
+	def on_doc_change(self, new_doc: str) -> None:
 		"""Called when the doc URL is changed."""
 		pass
 
-	def on_icon_change(self, new_icon):
+	def on_icon_change(self, new_icon: AbstractImage) -> None:
 		"""Called when the icon is changed."""
 		pass
 
@@ -240,7 +257,13 @@ class Entity(Subject):
 	* documentation URL,
 	* icon (Image class)."""
 
-	def __init__(self, name=None, label=None, help=None, doc=None, icon=None):
+	def __init__(self,
+		name: str|None = None,
+		label: str|None = None,
+		help: str|None = None,
+		doc: str|None = None,
+		icon: AbstractImage|None = None
+	):
 		"""Type of parameters must be:
 		* name -- string,
 		* label -- human-readable string,
@@ -255,37 +278,36 @@ class Entity(Subject):
 		self.doc = doc
 		self.icon = icon
 
-	def __str__(self):
+	def __str__(self) -> str:
 		if self.name is not None:
 			return self.name
-		else:
-			return self.label
-
-	def __repr__(self):
-		if self.label is not None:
+		elif self.label is not None:
 			return self.label
 		else:
-			return self.name
+			return ""
 
-	def set_label(self, label):
+	def __repr__(self) -> str:
+		return str(self)
+
+	def set_label(self, label: str) -> None:
 		"""Change the label of the entity."""
 		self.label = label
 		for observer in self.filter_observers(EntityObserver):
 			observer.on_label_change(label)
 
-	def set_help(self, help):
+	def set_help(self, help: str) -> None:
 		"""Change the help of the entity."""
 		self.help = help
 		for observer in self.filter_observers(EntityObserver):
 			observer.on_help_change(help)
 
-	def set_doc(self, doc):
+	def set_doc(self, doc: str) -> None:
 		"""Change the doc of the entity."""
 		self.doc = doc
 		for observer in self.filter_observers(EntityObserver):
 			observer.on_doc_change(doc)
 
-	def set_icon(self, icon):
+	def set_icon(self, icon: AbstractImage) -> None:
 		"""Change the icon of the entity."""
 		self.icon = icon
 		for observer in self.filter_observers(EntityObserver):
@@ -299,7 +321,7 @@ class Var(Entity):
 	but more types derived from Type can be given. This type may be used
 	to derive automatically consistent UI."""
 
-	def __init__(self, value, type = None, **args):
+	def __init__(self, value: Any, type: Type|None = None, **args):
 		Entity.__init__(self, **args)
 		self.value = value
 		if type is None:
@@ -309,75 +331,75 @@ class Var(Entity):
 		if self.type is None:
 			self.type = Types.STR
 
-	def get_type(self):
+	def get_type(self) -> Type|None:
 		return self.type
 
-	def get(self):
+	def get(self) -> Any:
 		"""Get the current value."""
 		return self.value
 
-	def set(self, value):
+	def set(self, value: Any) -> None:
 		"""Change the value in the variable."""
 		self.value = value
 		self.update_observers()
 
-	def __repr__(self):
+	def __repr__(self) -> str:
 		return f"var({self.value}: {self.type})"
 
-	def __str__(self):
+	def __str__(self) -> str:
 		return f"var({self.value}: {self.type})"
 
-	def __invert__(self):
+	def __invert__(self) -> Any:
 		"""Get the value of the variable."""
 		return self.value
 
-	def __and__(self, x):
+	def __and__(self, x: AbstractPredicate) -> AbstractPredicate:
 		return and_(not_null(self), x)
 
-	def __or__(self, x):
+	def __or__(self, x: AbstractPredicate) -> AbstractPredicate:
 		return or_(not_null(self), x)
 
-	def __eq__(self, x):
+	def __eq__(self, x: Any):
 		return eq(self, x)
 
-	def __ne__(self, x):
+	def __ne__(self, x: Any):
 		return ne(self, x)
 
-	def __lt__(self, x):
+	def __lt__(self, x: Any) -> AbstractPredicate:
 		return lt(self, x)
 
-	def __le__(self, x):
+	def __le__(self, x: Any) -> AbstractPredicate:
 		return le(self, x)
 
-	def __gt__(self, x):
+	def __gt__(self, x: Any) -> AbstractPredicate:
 		return gt(self, x)
 
-	def __ge__(self, x):
+	def __ge__(self, x: Any) -> AbstractPredicate:
 		return ge(self, x)
 
 
 class PredicateError(Exception):
 	"""Raised as soon as there is a predicate error."""
 
-	def __init__(self, message):
+	def __init__(self, message: str):
 		Exception.__init__(self)
 		self.msg = message
 
-	def message(self):
+	def message(self) -> str:
 		return self.msg
 
-	def __str__(self):
+	def __str__(self) -> str:
 		return self.msg
 
 
 class EnableObserver(Observer):
 	"""Observer for enabling/disabling."""
 
-	def enable(self):
+	def enable(self) -> None:
 		"""Called to enable."""
 		pass
 
-	def disable(self):
+	def disable(self) -> None:
 		"""Called to disable."""
 		pass
 
@@ -385,25 +407,22 @@ class EnableObserver(Observer):
 class VarSet:
 	"""Set of variable using only "is" to test ownership."""
 
-	def __init__(self, vars = None):
-		if vars is None:
-			self.vars = []
-		else:
-			self.vars = list(vars)
+	def __init__(self, vars: list[Var] = []):
+		self.vars = list(vars)
 
-	def __iter__(self):
+	def __iter__(self) -> Iterator[Var]:
 		return iter(self.vars)
 
-	def __contains__(self, x):
+	def __contains__(self, x: Any) -> bool:
 		return any(x is y for y in self.vars)
 
-	def __or__(self, added):
+	def __or__(self, added) -> VarSet:
 		for x in added:
 			if x not in self:
 				self.vars.append(x)
 		return self
 
-	def __str__(self):
+	def __str__(self) -> str:
 		return f"{', '.join(str(x) for x in self.vars)}"
 
 
@@ -411,40 +430,40 @@ class PredicateHandler(Subject, Observer):
 	"""Manage the predicate by observing the used variables. If a variable is
 	changed and the predicate value is changed, update its observers."""
 
-	def __init__(self, pred):
+	def __init__(self, pred: "AbstractPredicate"):
 		Subject.__init__(self)
 		Observer.__init__(self)
 		self.pred = pred
 		self.vars = VarSet()
 		self.pred.collect_vars(self.vars)
-		self.value = None
+		self.value: bool|None = None
 
-	def add_observer(self, observer):
+	def add_observer(self, observer: Observer) -> None:
 		if not self.get_observers():
 			for var in self.vars:
 				var.add_observer(self)
 		Subject.add_observer(self, observer)
 
-	def remove_observer(self, observer):
+	def remove_observer(self, observer: Observer) -> None:
 		Subject.remove_observer(self, observer)
 		if not self.get_observers():
 			for var in self.vars:
 				var.remove_observer(self)
 			self.value = None
 
-	def check(self):
+	def check(self) -> bool:
 		"""Check and return the value of the pedicate."""
 		self.value = self.pred.check()
-		return self.value
+		return bool(self.value)
 
-	def update(self, subject):
+	def update(self, subject: Subject) -> None:
 		old_value = self.value
 		self.check()
 		if old_value != self.value:
 			for observer in self.get_observers():
 				observer.update(self.pred)
 
-	def get_value(self):
+	def get_value(self) -> bool|None:
 		"""Get the value of the pedicate."""
 		if self.value is None:
 			self.check()
@@ -455,55 +474,55 @@ class AbstractPredicate:
 	"""A formula that depends on variables and that may be True or
 	False. In turn, a predicate may be observed for changes."""
 
-	def __init__(self):
-		self.handler = None
+	def __init__(self) -> None:
+		self.handler: PredicateHandler|None = None
 
-	def collect_vars(self, vars):
+	def collect_vars(self, vars: VarSet) -> None:
 		"""Called to collect variables used in the predicate that has to be
 		stored in the var set."""
 		pass
 
-	def check(self):
+	def check(self) -> bool:
 		"""Check if the predicate is true or false and return it.
 		Default implementation returns True."""
 		return True
 
-	def get_handler(self):
+	def get_handler(self) -> PredicateHandler:
 		"""Get the handler for the predicate."""
 		if self.handler is None:
 			self.handler = PredicateHandler(self)
 		return self.handler
 
-	def __and__(self, x):
+	def __and__(self, x: AbstractPredicate) -> AbstractPredicate:
 		if isinstance(x, Var):
 			x = not_null(x)
 		return and_(self, x)
 
-	def __or__(self, x):
+	def __or__(self, x: AbstractPredicate) -> AbstractPredicate:
 		if isinstance(x, Var):
 			x = not_null(x)
 		return or_(self, x)
 
-	def __invert__(self):
+	def __invert__(self) -> AbstractPredicate:
 		return not_(self)
 
-	def add_observer(self, observer):
+	def add_observer(self, observer: Observer) -> None:
 		"""Add an observer to the predicate."""
 		self.get_handler().add_observer(observer)
 
-	def remove_observer(self, observer):
+	def remove_observer(self, observer: Observer) -> None:
 		"""Add an observer to the predicate."""
 		self.get_handler().remove_observer(observer)
 
-	def get_value(self):
+	def get_value(self) -> bool|None:
 		"""Get the value of the predicate, True or False."""
 		return self.get_handler().get_value()
 
-	def add_error_observer(self, observer):
+	def add_error_observer(self, observer: Observer) -> None:
 		"""For predicate displaying an error, add an observer."""
 		pass
 
-	def remove_error_observer(self, observer):
+	def remove_error_observer(self, observer: Observer) -> None:
 		"""Remove an error observer."""
 		pass
 
@@ -511,18 +530,18 @@ class AbstractPredicate:
 class Predicate(AbstractPredicate):
 	"""A predicate that listen to a set of variables and check with a function."""
 
-	def __init__(self, vars = None, fun = lambda: True ):
+	def __init__(self,
+		vars: list[Var] = [],
+		fun: PredFun = lambda: True
+	):
 		AbstractPredicate.__init__(self)
-		if vars is None:
-			self.vars = []
-		else:
-			self.vars = vars
+		self.vars = list(vars)
 		self.fun = fun
 
-	def collect_vars(self, vars):
+	def collect_vars(self, vars: VarSet) -> None:
 		vars |= self.vars
 
-	def check(self):
+	def check(self) -> bool:
 		return self.fun()
 
 
@@ -532,21 +551,21 @@ TRUE = AbstractPredicate()
 class MultiPredicate(AbstractPredicate):
 	"""Base class of composed predicates."""
 
-	def __init__(self, preds):
+	def __init__(self, preds: list[Any]):
 		AbstractPredicate.__init__(self)
 		self.preds = []
 		for pred in preds:
 			self.preds.append(to_predicate(pred))
 
-	def collect_vars(self, vars):
+	def collect_vars(self, vars: VarSet) -> None:
 		for pred in self.preds:
 			pred.collect_vars(vars)
 
-	def add_error_observer(self, observer):
+	def add_error_observer(self, observer: Observer) -> None:
 		for pred in self.preds:
 			pred.add_error_observer(observer)
 
-	def remove_error_observer(self, observer):
+	def remove_error_observer(self, observer: Observer) -> None:
 		for pred in self.preds:
 			pred.remove_error_observer(observer)
 
@@ -560,36 +579,35 @@ class AbstractAction(Entity):
 
 	def __init__(self, **args):
 		Entity.__init__(self, **args)
-		self.context = None
 
-	def is_enabled(self):
+	def is_enabled(self) -> bool:
 		"""Test if the action is enabled. Default implementation returns
 		True."""
 		return True
 
-	def add_enable_observer(self, observer):
+	def add_enable_observer(self, observer: Observer) -> None:
 		"""Add an enable observer that must implement EnableObserver.
 		Default implementation does nothing."""
 		pass
 
-	def remove_enable_observer(self, observer):
+	def remove_enable_observer(self, observer: Observer) -> None:
 		"""Remove an enable observer.
 		Default implementation does nothing."""
 		pass
 
-	def perform(self, interface):
+	def perform(self, interface: Interface) -> None:
 		"""Perform the action with the given interface.
 		Default implementation does nothing."""
 		pass
 
-	def __str__(self):
+	def __str__(self) -> str:
 		return f"<action {self.label}>"
 
 
-def to_predicate(obj):
+def to_predicate(obj: Any) -> AbstractPredicate:
 	"""Transform the passed object as a predicate."""
 	if isinstance(obj, Var):
-		res = not_null(obj)
+		res: AbstractPredicate = not_null(obj)
 	elif isinstance(obj, AbstractPredicate):
 		res = obj
 	elif callable(obj):
@@ -597,6 +615,7 @@ def to_predicate(obj):
 	else:	# else considerde as a constant
 		res = pred(lambda: bool(obj))
 	return res
+
 
 class Action(AbstractAction):
 	"""Default implementation of an action. An action basically
@@ -639,24 +658,26 @@ class Action(AbstractAction):
 				observer.disable()
 
 
-def get_value(x):
+def get_value(x: Any) -> Any:
 	"""Get the value of a constant or from a variable."""
 	if isinstance(x, Var):
 		return ~x
 	else:
 		return x
 
-def not_null(var):
+def not_null(var: Var) -> Predicate:
 	"""Generate a predicate that test if the variable is not None, 0,
 	empty text, empty list, etc."""
 	return Predicate(vars=[var], fun=lambda: bool(~var))
 
-def is_null(var):
+
+def is_null(var: Var) -> Predicate:
 	"""Generate a predicate that test if the variable is one of None, 0,
 	empty text, empty list, etc."""
 	return Predicate(vars=[var], fun=lambda: not bool(~var))
 
-def equals(x, y):
+
+def equals(x: Any, y: Any) -> Predicate:
 	"""Predicate testing if x = y. x and y may be any value and specially
 	variables that will be observed."""
 	return Predicate(
@@ -664,7 +685,7 @@ def equals(x, y):
 		fun=lambda: get_value(x) == get_value(y)
 	)
 
-def not_(pred):
+def not_(pred: AbstractPredicate) -> AbstractPredicate:
 	"""Predicate inverting the result of another predicate."""
 	class NotPredicate(MultiPredicate):
 		def __init__(self):
@@ -673,7 +694,8 @@ def not_(pred):
 			return not self.preds[0].check()
 	return NotPredicate()
 
-def and_(*preds):
+
+def and_(*preds: AbstractPredicate) -> AbstractPredicate:
 	"""Predicate performing an AND with the given predicates."""
 	class AndPredicate(MultiPredicate):
 		def __init__(self):
@@ -685,7 +707,8 @@ def and_(*preds):
 			return True
 	return AndPredicate()
 
-def or_(*preds):
+
+def or_(*preds: AbstractPredicate) -> AbstractPredicate:
 	"""Predicate performing an OR with the given predicates."""
 	class OrPredicate(MultiPredicate):
 		def __init__(self):
@@ -694,7 +717,15 @@ def or_(*preds):
 			return any(pred.check() for pred in self.preds)
 	return OrPredicate()
 
-def is_password(var, size=8, lower=1, upper=1, digit=1, other=1):
+
+def is_password(
+	var: Var,
+	size: int = 8,
+	lower: int = 1,
+	upper: int = 1,
+	digit: int = 1,
+	other: int = 1
+):
 	"""Test if the variable contains at least size characters with lower
 	lowercase letter, upper uppercase letters, digit characters and other
 	characters."""
@@ -714,7 +745,7 @@ def is_password(var, size=8, lower=1, upper=1, digit=1, other=1):
 		count(filter(is_other, ~var)) >= other
 	)
 
-def if_error(pred, msg):
+def if_error(pred: AbstractPredicate, msg: str) -> AbstractPredicate:
 	"""If the predicate is false, display the message as an error to the displayer."""
 	class IfError(AbstractPredicate, Subject):
 
@@ -744,7 +775,7 @@ def if_error(pred, msg):
 	return IfError()
 
 
-def matches(var, expr):
+def matches(var: Var, expr: str) -> AbstractPredicate:
 	"""Check if the variable matches the given regular expression."""
 	r = re.compile(expr)
 	class Match(Predicate):
@@ -756,7 +787,7 @@ def matches(var, expr):
 	return Match()
 
 
-def compare(x, y, f):
+def compare(x: Any, y: Any, f: Callable[[Any, Any], bool]) -> PredFun:
 	"""Generate a function that compares x and y taking into account None
 	(return False)."""
 	def g():
@@ -765,42 +796,42 @@ def compare(x, y, f):
 		return xv is not None and yv is not None and f(xv, yv)
 	return g
 
-def gt(x, y):
+def gt(x: Any, y: Any) -> Predicate:
 	"""Build a predicate that x is greater than y."""
 	return Predicate(
 		[v for v in [x, y] if isinstance(v, Var)],
-		fun=compare(x, y, lambda x, y: x > y)
+		fun = compare(x, y, lambda x, y: x > y)
 	)
 
-def ge(x, y):
+def ge(x, y) -> Predicate:
 	"""Build a predicate that x is greater or equal than y."""
 	return Predicate(
 		[v for v in [x, y] if isinstance(v, Var)],
 		fun=compare(x, y, lambda x, y: x >= y)
 	)
 
-def lt(x, y):
+def lt(x, y) -> Predicate:
 	"""Build a predicate that x is lower than y."""
 	return gt(y, x)
 
-def le(x, y):
+def le(x, y) -> Predicate:
 	"""Build a predicate that x is lower or equal than y."""
 	return ge(y, x)
 
-def eq(x, y):
+def eq(x, y) -> Predicate:
 	"""Build a predicate that x is lower than y."""
 	return Predicate(
 		[v for v in [x, y] if isinstance(v, Var)],
 		fun=compare(x, y, lambda x, y: x == y)
 	)
 
-def ne(x, y):
+def ne(x, y) -> Predicate:
 	"""Build a predicate that x is lower than y."""
 	return Predicate(
 		[v for v in [x, y] if isinstance(v, Var)],
 		fun=lambda: get_value(x) != get_value(y)
 	)
 
-def pred(fun, vars=None):
+def pred(fun: PredFun, vars: list[Var] = []):
 	"""Short to Predicate constructor."""
 	return Predicate(vars, fun)

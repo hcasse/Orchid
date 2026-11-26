@@ -19,57 +19,35 @@
 
 import re
 from orchid.base import Component, Model
-from orchid.util import Buffer, Align
 from orchid.group import VGroup, Group
 from orchid.label import Label
 from orchid.mind import Var, EnumType, Type, Types
+from orchid.util import Buffer, Align, Out
 
 
 class LabelledField:
 	"""A field with separated label and input."""
 
-	def gen_field(self, out, with_label=True):
+	def gen_field(self, out: Out, with_label: bool = True) -> None:
 		"""Generate the field itself with or without label."""
 		pass
 
-	def gen_label(self, out):
+	def gen_label(self, out: Out) -> None:
 		"""Generate the label only."""
 		pass
-
-
-FIELD_MODEL = Model(
-	"abstract-field-model",
-	script = """
-function field_change(id, value) {
-	ui_send({id: id, action: "change", value: value});
-}
-
-function field_set(args) {
-	let field = window.document.getElementById(args.id);
-	field.value = args.value;
-}
-""",
-	style = """
-div.field {
-	display: flex;
-	min-width: 0;
-}
-
-div.field input {
-	flex-grow: 1;
-	flex-basis: 0;
-	min-width: 0;
-}
-"""
-)
 
 
 class WrapType(Type):
 	"""Wrap type to support convert and validate functions of fields."""
 
-	def __init__(self, type, as_text, parse):
+
+	def __init__(self,
+		type: Type,
+		as_text,
+		parse
+	):
 		Type.__init__(self)
-		self.type = type
+		self.type = type.type
 		self.as_text_fun = as_text
 		self.parse_fun = parse
 
@@ -107,6 +85,31 @@ class Field(Component, LabelledField):
 
 	Convenient validating functions: is_valid_natural(), is_valid_re()."""
 
+	MODEL = Model(
+	"abstract-field-model",
+	script = """
+function field_change(id, value) {
+	ui_send({id: id, action: "change", value: value});
+}
+
+function field_set(args) {
+	let field = window.document.getElementById(args.id);
+	field.value = args.value;
+}
+""",
+	style = """
+div.field {
+	display: flex;
+	min-width: 0;
+}
+
+div.field input {
+	flex-grow: 1;
+	flex-basis: 0;
+	min-width: 0;
+}
+""")
+
 	def __init__(self,
 		label = None,
 		init = None,
@@ -116,7 +119,7 @@ class Field(Component, LabelledField):
 		read_only = False,
 		help = None,
 		enabled = True,
-		model = FIELD_MODEL,
+		model = MODEL,
 		validate = lambda x: True,
 		as_text = None,
 		parse = None,
@@ -448,7 +451,9 @@ function select_on_choose(elt) {
 				label=label,
 				help=help
 			)
-		self.choices = self.var.get_type().get_values()
+		t = self.var.get_type()
+		assert isinstance(t, EnumType)
+		self.choices = t.get_values()
 		self.enabled = None
 		self.set_enabled(enabled)
 		self.size = size
@@ -565,7 +570,7 @@ function select_on_choose(elt) {
 
 PROPOSAL_MODEL = Model(
 	"field.proposal-model",
-	parent = FIELD_MODEL,
+	parent = Field.MODEL,
 
 	style = """
 .proposal-field {

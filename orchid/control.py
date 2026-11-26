@@ -19,13 +19,13 @@
 
 from typing import Callable
 
-from orchid.base import Model, Component, PLAIN_MODEL, Receiver, Message, \
+from orchid.base import Model, Component, Receiver, Message, \
 	Page, Handler
 from orchid.util import escape_attr, Out
 
 class Control(Receiver):
 	"""Base class of special controls that may be a added to a component."""
-	CONTROL_CNT = 0
+	CONTROL_CNT: int = 0
 
 	def __init__(self):
 		self.id = f"ctrl{self.CONTROL_CNT}"
@@ -36,7 +36,7 @@ class Control(Receiver):
 
 	def get_model(self) -> Model:
 		"""Get the model for the harness."""
-		return PLAIN_MODEL
+		return Model.NULL
 
 	def get_event_map(self, comp: Component) -> dict[str, str]:
 		"""Called to generate code for the different events.
@@ -61,7 +61,7 @@ class Harness:
 		"""Should be call to let control decalre their models."""
 		for control in self.controls:
 			model = control.get_model()
-			if model != PLAIN_MODEL:
+			if model != Model.NULL:
 				page.add_model(model)
 			page.register_receiver(control)
 
