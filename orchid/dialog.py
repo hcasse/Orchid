@@ -271,10 +271,10 @@ class Message(Base):
 		self.message.add_class("dialog-message-text")
 		icon = page.get_theme().get_dialog_icon(type)
 		if icon is not None:
-			icon = Label(icon)
-			icon.add_class("dialog-icon")
+			icon_label = Label(icon)
+			icon_label.add_class("dialog-icon")
 			content.append(HGroup([
-				icon,
+				icon_label,
 				self.message
 			]))
 		else:

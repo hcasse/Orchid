@@ -193,6 +193,7 @@ class IconType(IntEnum):
 class AbstractImage(Displayable):
 	"""Base class to represent an image (according different sources:
 	file to download, standard icon, etc)."""
+	NULL_IMAGE: "AbstractImage"
 
 	def __init__(self, model: Model):
 		self.model = model
@@ -208,6 +209,8 @@ class AbstractImage(Displayable):
 
 	def finalize(self, page: Page) -> None:
 		page.add_model(self.model)
+
+AbstractImage.NULL_IMAGE = AbstractImage(Model.NULL)
 
 
 class Icon(AbstractImage):

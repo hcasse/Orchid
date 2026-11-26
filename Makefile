@@ -13,7 +13,8 @@ autodoc:
 SOURCES = \
 	orchid/base.py \
 	orchid/dialog.py \
-	orchid/doc.py
+	orchid/doc.py \
+	orchid/server.py
 
 type:
 	mypy $(SOURCES)

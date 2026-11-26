@@ -19,13 +19,26 @@
 
 from enum import Enum, IntEnum
 import heapq
+import io
 import xml.sax.saxutils
 import sys
 import threading
 import time
-from typing import IO, ClassVar
+from typing import IO, ClassVar, Any
 
-class Buffer:
+type Config = dict[str, Any]
+type Message = dict[str, Any]
+
+
+class Out:
+	"""Stream to write to."""
+
+	def write(self, text: str) -> None:
+		"""Write to the stream."""
+		pass
+
+
+class Buffer(Out):
 	"""Text buffer supporting write function."""
 
 	def __init__(self, text = ""):
@@ -37,7 +50,6 @@ class Buffer:
 	def __str__(self):
 		return self.text
 
-type Out = IO|Buffer
 
 def buffer(fun):
 	"""Call function with a buffer to generate a text content and return
@@ -332,3 +344,31 @@ class Scheduler:
 def escape_attr(text: str) -> str:
 	"""Escape text to be put in HTML attribute."""
 	return xml.sax.saxutils.quoteattr(text)
+
+
+class People:
+	"""Simple class to store information about people. Useful to identify authors.
+	The links is a list of pairs (media, url). Typical medias encompasses
+	email, web, x, instagram, etc. Photo is an URL (realtive or absolute).
+
+	If last_name is not provided, first_name is considered as a pseudo.
+
+	Each parameter passed to the constructor can be found as an attribute of
+	the object."""
+
+	def __init__(self,
+		first_name,
+		last_name = None,
+		given_name = None,
+		links = None,
+		photo = None
+	):
+		self.first_name = first_name
+		self.last_name = last_name
+		if given_name is None:
+			if last_name is None:
+				self.given_name = first_name
+			else:
+				self.given_name = f"{first_name} {last_name}"
+		self.links = links
+		self.photo = photo

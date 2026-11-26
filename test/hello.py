@@ -11,10 +11,14 @@ class MyPage(orc.Page):
 			self,
 			orc.VGroup([
 				orc.Label("Hello, World!"),
-				orc.Button("Quit", on_click=self.close)
+				orc.Button("Quit", on_click=self.do_close)
 			]),
 			app = app
 		)
+
+	def do_close(self):
+		print("DEBUG: close!")
+		self.close()
 
 orc.Application("Hello World", first=MyPage).run()
 

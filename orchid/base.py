@@ -25,8 +25,11 @@ The following globals are available:
 	by a GET).
 """
 
+from __future__ import annotations
+
 import html
 import importlib
+import io
 import os.path
 import time
 from time import sleep
@@ -36,14 +39,18 @@ import uuid
 
 from orchid import server
 from orchid.mind import Action
-from orchid.util import Buffer, Subject, Context, Out, Interface
+from orchid.util import Buffer, Subject, Context, Out, Interface, Message, Config, People
 
 CLOSE_TIMEOUT = 0.250
 CLOSE_DELAY = 2
 
 type SizeFun = Callable[[int, int], None]
-type Message = dict[str, Any]
+type Handler = server.Handler
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from orchid.theme import Theme
 
 class Key:
 	ALT = 0x01
@@ -122,6 +129,7 @@ class Model:
 	Style and script paths are retrieved (when relative) from the `dirs` list
 	passed in the configuration.
 	"""
+	NULL: Model
 
 	def __init__(self,
 		name: str|None = None,
@@ -164,14 +172,7 @@ class Model:
 		else:
 			return str(self.__class__)
 
-
-class Handler:
-	"""Interface providing access to the HTTP server handler."""
-
-	def log_error(self, fmt: str, **args) -> None:
-		"""Log an error to the server."""
-		pass
-
+Model.NULL = Model()
 
 class Receiver:
 	"""Class implemented by objects supporting messages from HTTP client."""
@@ -1117,12 +1118,14 @@ class Page(AbstractComponent):
 		"""Add a script to the end of the page."""
 		self.deferred_scripts.append(script)
 
-	def gen(self, out):
+	def gen(self, out: Out) -> None:
+		assert self.session is not None
 		self.session.update()
 		self.deferred_scripts = []
 		for obs in self.filter_observers(PageObserver):
 			obs.on_open(self)
-		self.main.on_show()
+		if self.main is not None:
+			self.main.on_show()
 		out.write("""
 <!DOCTYPE html>
 <html lang="en">
@@ -1158,22 +1161,22 @@ ui_hi();
 		out.write('</body>')
 		out.write('</html>')
 
-	def publish_text_file(self, url, text, mime = None):
+	def publish_text_file(self, url: str, text: str, mime: str|None = None) -> None:
 		"""Publish an URL returning the given text
 		(for big GET operation)."""
-		self.get_application().add_text_file(url, text, mime)
+		self.get_application().publish_text_file(url, text, mime)
 
-	def publish_file(self, url, path, mime = None):
+	def publish_file(self, url: str, path: str, mime: str|None = None) -> None:
 		"""Publish an URL returning the content of the file
 		corresponding to the path. If url is None, one is built
 		and returned."""
 		return self.get_application().publish_file(url, path, mime)
 
-	def publish(self, url, provider):
+	def publish(self, url: str, provider: server.Provider) -> None:
 		"""Publish an URL with a custom provider."""
-		self.get_application().add_provider(url, provider)
+		self.get_application().publish(url, provider)
 
-	def set_direct_attr(self, id, att, val):
+	def set_direct_attr(self, id: str, att: str, val: str) -> None:
 		"""Set the attribute of an element identified with id.
 		Works only online."""
 		if self.online():
@@ -1183,7 +1186,7 @@ ui_hi();
 				"attr": att,
 				"val": val})
 
-	def remove_direct_attr(self, id, att):
+	def remove_direct_attr(self, id: str, att: str) -> None:
 		"""Remove an attribute of an arbitrary object."""
 		if self.online():
 			self.send({
@@ -1192,14 +1195,34 @@ ui_hi();
 				"attr": att
 			})
 
-	def open_url(self, url, target="_self"):
+	def open_url(self, url: str, target: str = "_self") -> None:
 		"""Open the URL in the given target. Target may be classic target in
 		HTML <a> tags."""
 		if self.online():
 			self.send({ "type": "open", "url": url, "target": target })
 
 
-class Session:
+class PageProvider(server.PageProvider, Out):
+	"""Provider generating an HTML page."""
+
+	def __init__(self, page: Page):
+		server.PageProvider.__init__(self, page.get_id(), page.get_uuid())
+		self.page = page
+		self.out: io.BufferedIOBase = io.BufferedIOBase()
+
+	def gen(self, out: io.BufferedIOBase):
+		self.out = out
+		self.page.gen(self)
+
+	def write(self, text):
+		self.out.write(text.encode('utf-8'))
+
+	def receive(self, messages: list[Message], handler: server.Handler) -> list[Message]:
+		"""Called to handle messages."""
+		return self.page.receive_messages(messages, handler)
+
+
+class Session(server.Session):
 	"""Represent a sessuib to a specific client. It allows to
 	detect when a connection is completed and its resources have to
 	be released. It may be used by application page to store
@@ -1208,10 +1231,10 @@ class Session:
 	COUNT = 0
 	FREE: list[int] = []
 
-	def __init__(self, app, man):
+	def __init__(self, app: "Application", man: server.Manager):
 		self.app = app
 		self.man = man
-		self.pages = []
+		self.pages: dict[Page, server.PageProvider] = {}
 		man.add_session(self)
 		self.timeout_task = None
 
@@ -1229,95 +1252,99 @@ class Session:
 		if self.timeout:
 			self.timeout_task = man.schedule(self.timeout, self.check_timeout)
 
-	def first(self):
+	def first(self) -> Page:
 		"""Get the first page of the session."""
 		return self.app.first()
 
-	def schedule(self, delay, fun):
+	def schedule(self, delay: float, fun: server.DelayFun) -> None:
 		"""Schedule to call fun in delay seconds."""
 		self.man.schedule(delay, fun)
 
-	def get_number(self):
+	def get_number(self) -> int:
 		"""Get the session number."""
 		return self.number
 
-	def get_creation_time(self):
+	def get_creation_time(self) -> float:
 		"""Get the creation of session (in s from the OS)."""
 		return self.creation
 
-	def get_last_access(self):
+	def get_last_access(self) -> float:
 		"""Get the last access date (in s from the OS)."""
 		return self.last
 
-	def add_page(self, page):
+	def add_page(self, page: Page) -> None:
 		assert page is not None
 		"""Record a page to belong to the session."""
-		self.pages.append(page)
+		prov = PageProvider(page)
+		self.pages[page] = prov
 		page.session = self
-		self.man.add_page(page)
+		self.man.add_page(prov)
 
-	def remove_page(self, page):
+	def remove_page(self, page: Page) -> None:
 		"""Remove a page from the session. If there is no more page in the session, it is cleaned."""
-		self.man.remove_page(page)
-		self.pages.remove(page)
+		prov = self.pages[page]
+		self.man.remove_page(prov)
+		del self.pages[page]
 		if not self.pages:
 			self.release()
 
-	def update(self):
+	def update(self) -> None:
 		"""Called each time there is an access to a page of the session."""
 		self.last = time.time()
 
-	def check(self):
+	def check(self) -> None:
 		"""Called to check if the session is expired."""
 		t = time.time()
 		if t - self.last > self.timeout:
 			self.release()
 
-	def release(self):
+	def release(self) -> None:
 		"""Called to relase the resources of the session
 		(basically pages)."""
-		self.timeout_task.cancel()
+		if self.timeout_task is not None:
+			self.timeout_task.cancel()
 		if self.number == Session.COUNT - 1:
 			Session.COUNT -= 1
 		else:
 			Session.FREE.append(self.number)
-		for page in self.pages:
-			self.man.remove_page(page)
+		for prov in self.pages.values():
+			self.man.remove_page(prov)
 		self.man.remove_session(self)
 
-	def get_application(self):
+	def get_application(self) -> "Application":
 		"""Get the application owning the session."""
 		return self.app
 
-	def get_index(self):
+	def get_index(self) -> Page:
 		"""Get the index page for this session."""
 		page = self.first()
 		assert page is not None
 		self.add_page(page)
 		return page
 
-	def publish_text_file(self, url, text, mime = None):
+	def publish_text_file(self, url: str, text: str, mime: str|None = None) -> None:
 		"""Publish an URL returning the given text
 		(for big GET operation)."""
-		self.app.add_text_file(url, text, mime)
+		self.app.publish_text_file(url, text, mime)
 
-	def publish_file(self, url, path, mime = None):
+	def publish_file(self, url: str, path: str, mime: str|None = None):
 		"""Publish an URL returning the content of the file
 		corresponding to the path. If url is None, one is built
 		and returned and display crash page."""
-		return self.app.add_file(url, path, mime)
+		return self.app.publish_file(url, path, mime)
 
-	def publish(self, url, provider):
+	def publish(self, url: str, provider: server.Provider) -> None:
 		"""Publish an URL with a custom provider."""
-		self.app.add_provider(url, provider)
+		self.app.publish(url, provider)
 
-	def on_crash(self, page, exn):
+	def on_crash(self, page: server.PageProvider, exn) -> str:
 		"""Called when the application crashes. Defaut just display the exception.
 		May return None or an URL for the page displaying the error."""
 		traceback.print_exc()
+		return ""
 
-	def check_timeout(self):
-		"""Check for timeouted session."""
+	def check_timeout(self) -> None:
+		"""Check for timeouted sess`ion."""
 		if self.creation is not None:
 			now = time.time()
 			if now - self.last >= self.timeout:
@@ -1328,22 +1355,24 @@ class Session:
 						self.check_timeout
 					)
 
+type Authors = "str|list[str]|list[People]|None"
 
 class Application:
 	"""Class representing the application and specially provides the initial page."""
 
-	def __init__(self, name,
-		version = None,
-		authors = None,
-		license = None,
-		copyright = None,
-		description = None,
-		website = None,
+	def __init__(self,
+		name: str,
+		version = "",
+		authors: Authors = None,
+		license = "",
+		copyright = "",
+		description = "",
+		website = "",
 		icon = None,
-		style_paths = None,
+		style_paths: list[str] = [],
 		theme = "basic",
-		first = lambda _: None,
-		session = None
+		first: type[Page] = Page,
+		session: type[Session]|None = None
 	):
 		"""Build an applications. Parameters encompasses:
 		* version (as a string)
@@ -1359,7 +1388,8 @@ class Application:
 		* session (constructor of session taking application, manager as parameter)
 		"""
 
-		self.authors = []
+		# parse authors
+		self.authors: "list[People]" = []
 		if authors is not None:
 			if not isinstance(authors, list):
 				authors = [authors]
@@ -1371,6 +1401,8 @@ class Application:
 				self.authors.append(author)
 		if style_paths is None:
 			style_paths = []
+
+		# initialize
 		self.name = name
 		self.version = version
 		self.license = license
@@ -1380,49 +1412,66 @@ class Application:
 		self.icon = icon
 		self.style_paths = style_paths
 		self.theme = theme
-		self.config = {}
+		self.config: Config = {}
 		self.first_class = first
 		if session is None:
-			session = Session
-		self.session_cons = session
+			self.session_cons = Session
+		else:
+			self.session_cons = session
 		self.manager = None
-		self.file_map = {}
+		self.file_map: dict[str, str] = {}
 
 	def __str__(self) -> str:
 		return f"<app {self.name}>"
 
+	def register(self, man: server.Manager) -> server.Provider:
+		"""Register the application to the manager."""
+
+		# session builder
+		def make(man: server.Manager) -> server.Provider:
+			session = self.new_session(man)
+			page = session.get_index()
+			prov = PageProvider(page)
+			man.add_page(prov)
+			return prov
+
+		# declare the application
+		prov = server.FunProvider(make, man)
+		man.add_path(f"/app/{self.name}", prov)
+		return prov
+
 	def run(self, **args):
 		"""Run the server for the application.
 		Parameters are passed as is to the server."""
-		server.run(self, **args)
+		man = server.Manager()
+		prov = self.register(man)
+		man.add_path("/", prov)
+		server.run(man, **args)
 
-	def get_theme(self):
+	def get_theme(self) -> "Theme":
 		"""Get the theme of the application."""
 		return self.theme
 
-	def configure(self, config):
+	def configure(self, config: Config) -> None:
 		"""Function called to configure the application."""
 		self.config = config
 
-	def first(self):
+	def first(self) -> Page:
 		"""Get the first page."""
 		return self.first_class(self)
 
-	def new_session(self, man):
+	def new_session(self, man: server.Manager) -> Session:
 		"""Called to create a new session for the application.
 		Default return the base class Session. This function can be
 		overloaded to customize the session object."""
 		return self.session_cons(self, man)
 
-	def get_config(self, key=None, default=None):
+	def get_config(self, key: str, default: Any = None) -> Any:
 		"""Get the configuration of the application."""
-		if key is None:
-			return self.config
-		else:
-			try:
-				return self.config[key]
-			except KeyError:
-				return default
+		try:
+			return self.config[key]
+		except KeyError:
+			return default
 
 	def make_url(self, path):
 		"""Build a unique URL for the file at the passed path."""
@@ -1436,17 +1485,19 @@ class Application:
 			self.file_map[path] = url
 			return url
 
-	def publish_text_file(self, url, text, mime = None):
+	def publish_text_file(self, url, text, mime = None) -> None:
 		"""Publish an URL returning the given text
 		(for big GET operation)."""
+		assert self.manager is not None
 		self.manager.add_text_file(url, text, mime)
 
-	def publish_file(self, url, path, mime = None):
+	def publish_file(self, url, path, mime = None) -> None:
 		"""Publish an URL returning the content of the file
 		corresponding to the path. An url as None requires
 		a valid URL to be built."""
 		if url is None:
 			url = self.make_url(path)
+		assert self.manager is not None
 		self.manager.add_file(url, path, mime)
 
 	def publish(self, url, provider):
@@ -1454,26 +1505,31 @@ class Application:
 		self.manager.add_provider(url, provider)
 
 
-TIMER_MODEL = Model("timer")
 
 class Timer(Component):
 	"""A timer that is able to call the trigger() function according to a time
 	basis. IT may be oneshot or periodic if a periond in ms is given.
 	It may also be started at application start-time if started is True."""
+	MODEL = Model("timer")
 
-	def __init__(self, page, trigger, period=0, started=False):
-		Component.__init__(self, TIMER_MODEL)
+	def __init__(self,
+		page: Page,
+		trigger: Callable[[], None],
+		period: float = 0.,
+		started: bool = False
+	):
+		Component.__init__(self, self.MODEL)
 		self.trigger = trigger
 		self.period = period
 		self.started = started
 		page.add_hidden(self)
 
-	def gen(self, out):
+	def gen(self, out: Out) -> None:
 		if self.started and self.period != 0:
 			out.write(f'<script>ui_timer_start({{id: "{self.get_id}", \
 						time: {self.period}, periodic: true}});</script>')
 
-	def start(self, time = None):
+	def start(self, time: float|None = None) -> None:
 		"""Start the timer to trigger at given time or after period.
 		Argument time is in ms. If not given, the period time applies."""
 		if time is not None:
@@ -1488,12 +1544,12 @@ class Timer(Component):
 			"periodic": periodic
 		})
 
-	def stop(self):
+	def stop(self) -> None:
 		"""Stop the timer."""
 		self.call("ui_timer_stop", {"id": self.get_id()})
 		self.started = False
 
-	def receive(self, msg, handler):
+	def receive(self, msg: Message, handler: server.Handler) -> None:
 		if msg["action"] == "trigger":
 			if self.period == 0:
 				self.started = False
@@ -1502,18 +1558,17 @@ class Timer(Component):
 			Component.receive(self, msg, handler)
 
 
-PLAIN_MODEL = Model("plain")
-
 class Plain(Component):
 	"""A component displaying plain HTML. The HTML can be embedded
 	in a parent tag if needed (supporting class and attribute setting)."""
+	MODEL = Model("plain")
 
-	def __init__(self, text, in_tag=None):
-		Component.__init__(self, PLAIN_MODEL)
+	def __init__(self, text: str, in_tag: str|None = None) -> None:
+		Component.__init__(self, self.MODEL)
 		self.text = text.replace("\n", "<br>")
 		self.in_tag = in_tag
 
-	def gen(self, out):
+	def gen(self, out: Out) -> None:
 		if self.in_tag is not None:
 			out.write(f"<{self.in_tag}")
 			self.gen_attrs(out)
@@ -1522,57 +1577,3 @@ class Plain(Component):
 		if self.in_tag is not None:
 			out.write(f"</{self.in_tag}>")
 
-
-class Theme(Model):
-	"""A theme represented a set of assorted resource to display the UI."""
-
-	def __init__(self,
-		name = None,
-		parent = None,
-		style = "",
-		script = "",
-		style_paths = [],
-		script_paths = []
-	):
-		Model.__init__(self, name, parent, style, script, style_paths, script_paths)
-
-	def get_name(self):
-		"""Get the name of the theme."""
-		return self.name
-
-	def get_icon(self, type, color = None):
-		"""Get an icon by type. Possibly with a color if the icon is monochrom."""
-		return None
-
-	def get_dialog_icon(self, type, size=32):
-		"""Get the icon for a dialog. type must be one of MessageType
-		enumeration value. May return None if the type is not supported."""
-		return None
-
-
-class People:
-	"""Simple class to store information about people. Useful to identify authors.
-	The links is a list of pairs (media, url). Typical medias encompasses
-	email, web, x, instagram, etc. Photo is an URL (realtive or absolute).
-
-	If last_name is not provided, first_name is considered as a pseudo.
-
-	Each parameter passed to the constructor can be found as an attribute of
-	the object."""
-
-	def __init__(self,
-		first_name,
-		last_name = None,
-		given_name = None,
-		links = None,
-		photo = None
-	):
-		self.first_name = first_name
-		self.last_name = last_name
-		if given_name is None:
-			if last_name is None:
-				self.given_name = first_name
-			else:
-				self.given_name = f"{first_name} {last_name}"
-		self.links = links
-		self.photo = photo

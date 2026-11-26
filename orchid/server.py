@@ -20,42 +20,58 @@
 from functools import partial
 from http.cookies import SimpleCookie
 import http.server
+import io
 import json
 import mimetypes
 import os.path
 import re
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 import webbrowser
 
-from orchid.util import Scheduler
+from orchid.util import Scheduler, Out, Message, Config
+
+type DelayFun = Callable[[], None]
+io.BufferedIOBase
+
+
+class Session:
+	"""A connection session that is checked from time to time."""
+
+	def check(self) -> None:
+		"""Invoke checking to a session for used connection."""
+		pass
+
+	def on_crash(self, page: "PageProvider", exn) -> str:
+		"""Called if the page crash."""
+		return ""
 
 
 class Provider:
 	"""Interface of objects providing content. Each provider is
 	associated with one or zero paths on the server."""
 
-	def __init__(self, mime = None):
+	def __init__(self, mime: str|None = None):
 		self.mime = mime
 
-	def prepare(self, handler):
+	def prepare(self, handler: "Handler") -> "Provider":
 		"""Called to let the provider to prepare and returns the
 		prepared provider."""
 		return self
 
-	def add_headers(self, handler):
+	def add_headers(self, handler: "Handler") -> None:
 		"""Called to let the provider to add headers on the given
 		HTTPHandler."""
 		if self.mime is not None:
 			handler.send_header("Content-type", self.mime)
 
-	def get_return_code(self):
+	def get_return_code(self) -> int:
 		"""Get the return code. Default return 200."""
 		return 200
 
-	def gen(self, out):
+	def gen(self, out: io.BufferedIOBase) -> None:
 		"""Called to  generate the content to the given output."""
 		pass
 
@@ -63,14 +79,14 @@ class Provider:
 class RedirectProvider(Provider):
 	"""Provider redirecting to a new page."""
 
-	def __init__(self, to):
+	def __init__(self, to: str):
 		Provider.__init__(self)
 		self.to = to
 
-	def get_return_code(self):
+	def get_return_code(self) -> int:
 		return 301
 
-	def add_headers(self, handler):
+	def add_headers(self, handler: "Handler") -> None:
 		Provider.add_headers(self, handler)
 		handler.send_header("Location", self.to)
 
@@ -78,13 +94,13 @@ class RedirectProvider(Provider):
 class FileProvider(Provider):
 	"""Provider providing a file from the file system."""
 
-	def __init__(self, path, mime = None):
+	def __init__(self, path: str, mime: str|None = None):
 		if mime is None:
 			mime = mimetypes.guess_type(path)[0]
 		Provider.__init__(self, mime)
 		self.path = path
 
-	def gen(self, out):
+	def gen(self, out: io.BufferedIOBase) -> None:
 
 		# send text file
 		if self.mime in TEXT_MIMES:
@@ -102,83 +118,21 @@ class FileProvider(Provider):
 					else:
 						out.write(b)
 
-		# success
-		return 200
-
-
-class PageProvider(Provider):
-	"""Provider generating an HTML page."""
-
-	def __init__(self, page):
-		Provider.__init__(self, "text/html")
-		self.page = page
-		self.out = None
-
-	def gen(self, out):
-		self.out = out
-		self.page.gen(self)
-		self.out = None
-
-	def write(self, text):
-		self.out.write(text.encode('utf-8'))
-
-
-
-class AppProvider(Provider):
-	"""Provided for an application generating a new session and its
-	index page."""
-
-	def __init__(self, app, man):
-		Provider.__init__(self, "text/html")
-		self.app = app
-		self.man = man
-		self.out = None
-
-	def prepare(self, handler):
-
-		# look for the cookie
-		if "Cookie" not in handler.headers:
-			return self
-		cookie = SimpleCookie()
-		cookie.load(handler.headers["Cookie"])
-		if "orchid" not in cookie:
-			return self
-		uuid = cookie["orchid"].value
-
-		# look for reloading page
-		prov = self.man.get_by_uuid(uuid)
-		if prov is None:
-			return self
-		else:
-			return prov
-
-	def gen(self, out):
-		self.out = out
-		page = None
-		session = self.app.new_session(self.man)
-		page = session.get_index()
-		page.gen(self)
-		self.out = None
-
-	def write(self, text):
-		self.out.write(text.encode('utf-8'))
-
 
 class TextProvider(Provider):
 	"""Provider providing plain text message."""
 
-	def __init__(self, text, mime = "text/plain"):
+	def __init__(self, text: str, mime: str = "text/plain"):
 		Provider.__init__(self, mime)
 		self.text = text
 
-	def gen(self, out):
-		out.write(self.text.encode('utf-8'))
+	def gen(self, out: io.BufferedIOBase) -> None:
+		out.write(bytes(self.text, 'utf-8'))
 
 
+GEN_RE: re.Pattern = re.compile(r"^\s+<\?\s+(\S+)\s+\?>\s+$")
 
-GEN_RE = re.compile(r"^\s+<\?\s+(\S+)\s+\?>\s+$")
-
-TEXT_MIMES = {
+TEXT_MIMES: set[str] = {
 	"application/javascript",
 	"text/css",
 	"text/csv",
@@ -189,98 +143,122 @@ TEXT_MIMES = {
 }
 
 
+class PageProvider(Provider):
+	"""Provider generating an HTML page."""
+
+	def __init__(self, id: str, uuid: str):
+		Provider.__init__(self, "text/html")
+		self.id = id
+		self.uuid = uuid
+
+	def receive(self, messages: list[Message], handler: "Handler") -> list[Message]:
+		"""Called to handle messages."""
+		return []
+
+	def get_session(self) -> None|Session:
+		"""Get the session of the page."""
+		return None
+
+	def get_id(self) -> str:
+		return self.id
+
+	def get_uuid(self) -> str:
+		return self.uuid
+
+
 class Manager:
 	"""Orchid server manager."""
 
-	def __init__(self, app, config):
-		self.app = app
-		self.config = config
-		self.dirs = config['dirs']
-		self.pages = {}
-		self.uuid_map = {}
-		self.paths = {}
-		self.paths["/"] = self.add_app(app)
-		self.sessions = []
-		self.check_time = self.config['session_check_time']
+	def __init__(self) -> None:
+		self.config: Config = {}
+		self.dirs: list[str] = []
+		self.pages: dict[str, PageProvider] = {}
+		self.uuid_map: dict[str, PageProvider] = {}
+		self.paths: dict[str, Provider] = {}
+		self.sessions: list[Session] = []
+		self.check_time: int = 0
 		self.check_thread = None
-		self.is_server = config['server']
-		self.super = None
-		self.proxy = config['proxy']
-		self.prefix = urlparse(self.proxy).path
-		self.paths[""] = RedirectProvider(self.proxy + "/")
+		self.is_server: bool = False
+		self.super: threading.Thread|None = None
+		self.proxy: str = ""
+		self.prefix: str = ""
 		self.scheduler = Scheduler()
 		self.session_task = None
 
-	def schedule(self, delay, fun):
+	def configure(self, config: Config) -> None:
+		"""Called to configure the manager."""
+		self.config = config
+		self.dirs = config['dirs']
+		self.check_time = self.config['session_check_time']
+		self.is_server = config['server']
+		self.proxy = config['proxy']
+		self.prefix = urlparse(self.proxy).path
+		self.paths[""] = RedirectProvider(self.proxy + "/")
+
+	def schedule(self, delay: float, fun: DelayFun) -> Scheduler.Task:
 		"""Schedule a call to fun in delay seconds.
 		Return the scheduler task."""
 		return self.scheduler.schedule(delay, fun)
 
-	def add_path(self, path, prov):
+	def add_path(self, path: str, prov: Provider) -> None:
 		"""Add a path with the given provider. May override an existing one."""
 		self.paths[path] = prov
 
-	def remove_path(self, path):
+	def remove_path(self, path: str) -> None:
 		"""Remove aprovided path."""
 		del self.paths[path]
 
-	def add_file(self, upath, rpath, mime = None):
+	def add_file(self, upath: str, rpath: str, mime: str|None = None) -> Provider:
 		"""Add a provided file (at upath) served as web rpath with the passed
 		MIME type."""
 		prov = FileProvider(rpath, mime)
 		self.paths[upath] = prov
 		return prov
 
-	def add_text_file(self, path, text, mime = "text/plain"):
+	def add_text_file(self, path: str, text: str, mime: str = "text/plain") -> Provider:
 		"""Server at URL path as the text as is with passed MIME."""
 		prov = TextProvider(text, mime)
 		self.paths[path] = prov
 		return prov
 
-	def add_provider(self, path, prov):
+	def add_provider(self, path: str, prov: Provider) -> Provider:
 		"""Add a provided at the passed path."""
 		self.paths[path] = prov
 		return prov
 
-	def page_path(self, page):
+	def page_path(self, page: PageProvider) -> str:
 		"""Build the name of page as it will be served by the server."""
 		return "/page/" + page.get_id()
 
-	def record_page(self, page, prov):
+	def record_page(self, page: PageProvider) -> None:
 		"""Record a served page with the passed provided."""
 		self.pages[page.get_id()] = page
-		page.manager = self
-		self.paths[self.page_path(page)] = prov
+		#page.manager = self
+		self.paths[self.page_path(page)] = page
+		self.uuid_map[page.get_uuid()] = page
 
-	def add_page(self, page):
+	def add_page(self, page: PageProvider) -> Provider:
 		"""Add a page to be served."""
-		prov = PageProvider(page)
-		self.record_page(page, prov)
-		self.uuid_map[page.get_uuid()] = prov
-		return prov
+		self.record_page(page)
+		return page
 
-	def add_app(self, app):
-		"""Add a an application to be served basically with its index page."""
-		prov = AppProvider(app, self)
-		self.paths[f"/app/{app.name}"] = prov
-		return prov
+	#def add_app(self, app):
+	#	"""Add a an application to be served basically with its index page."""
+	#	prov = AppProvider(app, self)
+	#	self.paths[f"/app/{app.name}"] = prov
+	#	return prov
 
-	def remove_page(self, page):
+	def remove_page(self, page: PageProvider) -> None:
 		"""Remove a served page."""
-		page.manager = None
 		del self.pages[page.get_id()]
 		del self.paths[self.page_path(page)]
 		del self.uuid_map[page.get_uuid()]
 
-	def get_page(self, id):
-		"""Get the page the provided ID."""
-		return self.pages[id]
-
-	def get_dirs(self):
+	def get_dirs(self) -> list[str]:
 		"""Get the list of directories looked to find a static file."""
 		return self.dirs
 
-	def is_completed(self):
+	def is_completed(self) -> bool:
 		"""Test if the server task is completed (no server option and no more
 		page to serve)."""
 		if self.config['server']:
@@ -288,7 +266,7 @@ class Manager:
 		else:
 			return not self.pages
 
-	def get(self, path):
+	def get(self, path: str) -> Provider|None:
 		"""Get the provider matching the page. Return None if no provider
 		can be found."""
 		slashed = path.endswith("/")
@@ -308,24 +286,28 @@ class Manager:
 					return prov
 			return None
 
-	def get_by_uuid(self, uuid):
+	def get_page(self, id: str) -> PageProvider:
+		"""Get provider for the page."""
+		return self.pages[id]
+
+	def get_by_uuid(self, uuid: str) -> Provider|None:
 		"""Get a page by its UUID."""
 		try:
 			return self.uuid_map[uuid]
 		except KeyError:
 			return None
 
-	def add_session(self, session):
+	def add_session(self, session: Session) -> None:
 		"""Add a session to the server manager."""
 		self.sessions.append(session)
 
-	def remove_session(self, session):
+	def remove_session(self, session: Session) -> None:
 		"""Remove a session from the server manager."""
 		self.sessions.remove(session)
 		if not self.sessions and not self.is_server:
 			os._exit(0)
 
-	def check_connections(self):
+	def check_connections(self) -> None:
 		"""Check which session connections needs to be released."""
 		while True:
 			time.sleep(self.check_time)
@@ -333,13 +315,27 @@ class Manager:
 				session.check()
 
 
+class MyServer(http.server.HTTPServer):
+	"""My server containing a manager."""
+
+	def __init__(self,
+		manager: Manager,
+		host: str,
+		port: int,
+		handler: type[http.server.SimpleHTTPRequestHandler]
+	):
+		http.server.HTTPServer.__init__(self, (host, port), handler)
+		self.manager = manager
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
 	"""Handler for a connection."""
 
-	def write(self, text):
+	def write(self, text: str) -> None:
 		self.wfile.write(bytes(text, "utf-8"))
 
-	def do_POST(self):
+	def do_POST(self) -> None:
+		assert isinstance(self.server, MyServer)
 		debug = self.server.manager.config['debug']
 		length = int(self.headers['content-length'])
 		data = self.rfile.read(length)
@@ -352,7 +348,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 			self.log_error(f"malformed message: {msg}")
 			return
 		try:
-			answers = page.receive_messages(msg["messages"], self)
+			answers = page.receive(msg["messages"], self)
 			self.send_response(200)
 			self.send_header("Content-type", "application/json")
 			self.end_headers()
@@ -361,7 +357,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 				print("DEBUG: answer ", s)
 			self.wfile.write(s.encode("utf-8"))
 		except Exception as exn:
-			url = page.get_session().on_crash(page, exn)
+			session = page.get_session()
+			assert session is not None
+			url = session.on_crash(page, exn)
 			self.send_response(500)
 			self.send_header("Content-type", "text/plain")
 			self.end_headers()
@@ -370,8 +368,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 					url = self.server.manager.prefix + url
 				self.wfile.write(url.encode('utf-8'))
 
-	def do_GET(self):
+	def do_GET(self) -> None:
 		#print("DEBUG: headers =", self.headers)
+		assert isinstance(self.server, MyServer)
 		debug = self.server.manager.config['debug']
 		prov = self.server.manager.get(self.path)
 		if prov is None:
@@ -395,7 +394,48 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 			http.server.SimpleHTTPRequestHandler.log_message(self, format, *args)
 
 
-def open_browser(host, port, standlone):
+type GenFun = Callable[[Manager], Provider]
+
+class FunProvider(Provider):
+	"""Provided for an application generating a new session and its
+	index page."""
+
+	def __init__(self, fun: GenFun, man: Manager):
+		Provider.__init__(self, "text/html")
+		self.fun = fun
+		self.man = man
+
+	def prepare(self, handler: Handler) -> Provider:
+
+		# look for the cookie
+		if "Cookie" not in handler.headers:
+			return self
+		cookie = SimpleCookie()
+		cookie.load(handler.headers["Cookie"])
+		if "orchid" not in cookie:
+			return self
+		uuid = cookie["orchid"].value
+
+		# look for reloading page
+		prov = self.man.get_by_uuid(uuid)
+		if prov is not None:
+			return prov
+		else:
+			#session = self.app.new_session(self.man)
+			#page = session.get_index()
+			#page.gen(self)
+			return self.fun(self.man)
+
+	#def gen(self, out):
+	#	self.out = out
+	#	page = None
+	#	self.out = None
+
+	#def write(self, text):
+	#	self.out.write(text.encode('utf-8'))
+
+
+def open_browser(host: str, port: int, standlone: bool) -> None:
 	time.sleep(.5)
 	if standlone:
 		webbrowser.open_new(f"http://{host}:{port}")
@@ -415,7 +455,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
 	'standalone': False
 }
 
-def run(app, **args):
+def run(manager: Manager, **args) -> None:
 	"""Run the UI with the following configuration items:
 	* debug -- run in debugging mode,
 	* host -- name of the host,
@@ -447,15 +487,12 @@ def run(app, **args):
 	my_assets = os.path.realpath(os.path.join(os.path.dirname(__file__), "assets"))
 	config = dict(config)
 	config["dirs"] = config["dirs"] + [my_assets]
-	manager = Manager(app, config)
-	app.manager = manager
+	manager.configure(config)
 	if debug:
 		print(f"DEBUG: config = {config}")
-	app.configure(config)
 
 	# build the server
-	server = http.server.HTTPServer((config['host'], config['port']), Handler)
-	server.manager = manager
+	server = MyServer(manager, config['host'], config['port'], Handler)
 	sname = server.socket.getsockname()
 	if config['server']:
 		print(f"Server on {sname[0]}:{sname[1]}")
