@@ -26,7 +26,7 @@ import os.path
 from typing import Callable
 import xml.etree.ElementTree as ET
 
-from orchid.base import Model, Component, PLAIN_MODEL, Page
+from orchid.base import Model, Component, Page
 from orchid.control import Harness, ClickNMove
 from orchid.util import Buffer, Out, escape_attr
 

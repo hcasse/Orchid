@@ -26,7 +26,11 @@ class MyPage(orc.Page):
 		self.hgroup.insert(self.edit)
 
 	def remove(self):
-		self.hgroup.remove(self.edit)
+		if self.edit is None:
+			print("DEBUG: no more editor!")
+		else:
+			self.hgroup.remove(self.edit)
+			self.edit = None
 
 orc.Application("Group Dynamic Test", first=MyPage).run()
 

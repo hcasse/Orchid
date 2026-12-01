@@ -117,19 +117,17 @@ dialog {
 		self.get_content().gen(out)
 		out.write('</dialog>')
 
-	def show(self) -> "Base":
+	def show(self) -> None:
 		if not self.shown:
 			self.shown = True
 			self.call("dialog_show", {"id": self.get_id()})
 			self.on_show()
-		return self
 
-	def hide(self) -> "Base":
+	def hide(self) -> None:
 		if self.shown:
 			self.on_hide()
 			self.call("dialog_hide", {"id": self.get_id()})
 			self.shown = False
-		return self
 
 	def on_show(self) -> None:
 		self.get_content().on_show()

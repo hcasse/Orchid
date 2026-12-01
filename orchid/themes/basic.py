@@ -17,9 +17,8 @@
 
 """Definition of basic theme."""
 
-from orchid.base import Model
+from orchid.base import Model, Theme
 from orchid.image import AssetImage, AbstractImage, IconType
-from orchid.theme import Theme
 from orchid.util import Context, MessageType
 
 MESSAGES = {

@@ -353,10 +353,10 @@ class Var(Entity):
 		"""Get the value of the variable."""
 		return self.value
 
-	def __and__(self, x: AbstractPredicate) -> AbstractPredicate:
+	def __and__(self, x: "AbstractPredicate") -> "AbstractPredicate":
 		return and_(not_null(self), x)
 
-	def __or__(self, x: AbstractPredicate) -> AbstractPredicate:
+	def __or__(self, x: "AbstractPredicate") -> "AbstractPredicate":
 		return or_(not_null(self), x)
 
 	def __eq__(self, x: Any):
@@ -365,16 +365,16 @@ class Var(Entity):
 	def __ne__(self, x: Any):
 		return ne(self, x)
 
-	def __lt__(self, x: Any) -> AbstractPredicate:
+	def __lt__(self, x: Any) -> "AbstractPredicate":
 		return lt(self, x)
 
-	def __le__(self, x: Any) -> AbstractPredicate:
+	def __le__(self, x: Any) -> "AbstractPredicate":
 		return le(self, x)
 
-	def __gt__(self, x: Any) -> AbstractPredicate:
+	def __gt__(self, x: Any) -> "AbstractPredicate":
 		return gt(self, x)
 
-	def __ge__(self, x: Any) -> AbstractPredicate:
+	def __ge__(self, x: Any) -> "AbstractPredicate":
 		return ge(self, x)
 
 
@@ -416,7 +416,7 @@ class VarSet:
 	def __contains__(self, x: Any) -> bool:
 		return any(x is y for y in self.vars)
 
-	def __or__(self, added) -> VarSet:
+	def __or__(self, added) -> "VarSet":
 		for x in added:
 			if x not in self:
 				self.vars.append(x)
@@ -493,17 +493,17 @@ class AbstractPredicate:
 			self.handler = PredicateHandler(self)
 		return self.handler
 
-	def __and__(self, x: AbstractPredicate) -> AbstractPredicate:
+	def __and__(self, x: "AbstractPredicate") -> "AbstractPredicate":
 		if isinstance(x, Var):
 			x = not_null(x)
 		return and_(self, x)
 
-	def __or__(self, x: AbstractPredicate) -> AbstractPredicate:
+	def __or__(self, x: "AbstractPredicate") -> "AbstractPredicate":
 		if isinstance(x, Var):
 			x = not_null(x)
 		return or_(self, x)
 
-	def __invert__(self) -> AbstractPredicate:
+	def __invert__(self) -> "AbstractPredicate":
 		return not_(self)
 
 	def add_observer(self, observer: Observer) -> None:
@@ -599,6 +599,11 @@ class AbstractAction(Entity):
 		"""Perform the action with the given interface.
 		Default implementation does nothing."""
 		pass
+
+	def __call__(self, interface: Interface) -> None:
+		"""Invoke the action if it is enabled."""
+		if self.is_enabled():
+			self.perform(interface)
 
 	def __str__(self) -> str:
 		return f"<action {self.label}>"

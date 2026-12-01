@@ -32,7 +32,7 @@ class MyPage(orc.Page):
 		)
 
 	def update_text(self, subject):
-		print("DEBUG: updated", self.my_text.get())
+		print("DEBUG: updated: ", self.my_text.get())
 
 	def go(self):
 		self.my_field.set_value("ko!")

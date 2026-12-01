@@ -25,8 +25,6 @@ The following globals are available:
 	by a GET).
 """
 
-from __future__ import annotations
-
 import html
 import importlib
 import io
@@ -38,19 +36,15 @@ from typing import Callable, Any, ClassVar
 import uuid
 
 from orchid import server
-from orchid.mind import Action
-from orchid.util import Buffer, Subject, Context, Out, Interface, Message, Config, People
+from orchid.util import Buffer, Subject, Context, Out, Interface, Message, \
+	Config, People, IconType, MessageType
 
 CLOSE_TIMEOUT = 0.250
 CLOSE_DELAY = 2
 
 type SizeFun = Callable[[int, int], None]
 type Handler = server.Handler
-
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from orchid.theme import Theme
+type ActionFun = Callable[[Interface], None]
 
 class Key:
 	ALT = 0x01
@@ -93,7 +87,7 @@ class Key:
 	F11 = "F11"
 	F12 = "F12"
 
-	def __init__(self, key: str, action: Action|Callable[[], None], mask: int = 0):
+	def __init__(self, key: str, action: ActionFun, mask: int = 0):
 		"""Build a key combination that can trigger an action. The action
 		may be a callable or mind.AbstractAction that is only called
 		if it is enabled. The key is one of constant Key.XXX.
@@ -102,16 +96,12 @@ class Key:
 		and Key.SHIFT."""
 
 		self.key = key
-		if callable(action):
-			self.action = Action(lambda _: action())
-		else:
-			self.action = action
+		self.action = action
 		self.mask = mask
 
 	def trigger(self, component: "Component") -> None:
 		"""Called to trigger the action associarted with the key."""
-		if self.action.is_enabled():
-			self.action.perform(component.get_interface())
+		self.action(component.get_interface())
 
 
 class Model:
@@ -129,7 +119,7 @@ class Model:
 	Style and script paths are retrieved (when relative) from the `dirs` list
 	passed in the configuration.
 	"""
-	NULL: Model
+	NULL: "Model"
 
 	def __init__(self,
 		name: str|None = None,
@@ -205,6 +195,29 @@ class Displayable:
 Displayable.NULL = Displayable()
 
 
+class AbstractImage(Displayable):
+	"""Base class to represent an image (according different sources:
+	file to download, standard icon, etc)."""
+	NULL_IMAGE: "AbstractImage"
+
+	def __init__(self, model: Model):
+		self.model = model
+
+	def gen(self, out: Out) -> None:
+		"""Generate the code for the image."""
+		pass
+
+	def gen_in_context(self, out: Out, context: Context) -> None:
+		"""Generate the image in the given context.
+		Default implementation call gen()."""
+		self.gen(out)
+
+	def finalize(self, page: "Page") -> None:
+		page.add_model(self.model)
+
+AbstractImage.NULL_IMAGE = AbstractImage(Model.NULL)
+
+
 class AbstractComponent(Displayable, Subject):
 	"""Base class allowing to generate HTML with attributes, classes
 	style and content and an identifier that may be customized."""
@@ -232,7 +245,7 @@ class AbstractComponent(Displayable, Subject):
 		assert self.page is not None
 		self.page.get_size(fun, id)
 
-	def key(self, key: str, action: Action|Callable[[], None], mask: int = 0):
+	def key(self, key: str, action: ActionFun, mask: int = 0):
 		"""Add a key to the component. action may a mind.Action or a function
 		taking no argument. mask is a combination Key.XXX enumeration values.
 		Returns the object itself that makes usable in component construction."""
@@ -241,9 +254,8 @@ class AbstractComponent(Displayable, Subject):
 			self.make_keys()
 		return self
 
-	def get_page(self) -> "Page":
+	def get_page(self) -> "Page|None":
 		"""Get the page containing the component."""
-		assert self.page is not None
 		return self.page
 
 	def online(self) -> bool:
@@ -553,6 +565,10 @@ class AbstractComponent(Displayable, Subject):
 			if next is not None:
 				next.grab_focus()
 
+	def get_context(self) -> Context:
+		"""Get the context of the page. One of Context.XXX enumeration value."""
+		return Context.NONE
+
 
 class Component(AbstractComponent, Receiver):
 	"""Component to build a user-interface. A component may be displayed
@@ -576,10 +592,6 @@ class Component(AbstractComponent, Receiver):
 	def get_id(self) -> str:
 		"""Get the unique identifier (string) of the component in the page."""
 		return self.id
-
-	def get_context(self) -> Context:
-		"""Get the context of the page. One of Context.XXX enumeration value."""
-		return Context.NONE
 
 	def get_children(self) -> "list[Component]":
 		return []
@@ -640,19 +652,17 @@ class Component(AbstractComponent, Receiver):
 		"""Called when the component is hidden."""
 		self.shown = False
 
-	def show(self) -> "Component":
+	def show(self) -> None:
 		"""Show the current item and return itself."""
 		if not self.shown:
 			self.on_show()
 			self.remove_class("hidden")
-		return self
 
-	def hide(self) -> "Component":
+	def hide(self) -> None:
 		"""Hide the current item and return itself."""
 		if self.shown:
 			self.on_hide()
 			self.add_class("hidden")
-		return self
 
 	def is_shown(self) -> bool:
 		"""Test if the current component is shown."""
@@ -876,6 +886,7 @@ class Page(AbstractComponent):
 
 	def get_session(self) -> "Session":
 		"""Get the current session."""
+		print("DEBUG: get_session!")
 		assert self.session is not None
 		return self.session
 
@@ -1221,6 +1232,9 @@ class PageProvider(server.PageProvider, Out):
 		"""Called to handle messages."""
 		return self.page.receive_messages(messages, handler)
 
+	def get_session(self) -> None|server.Session:
+		return self.page.get_session()
+
 
 class Session(server.Session):
 	"""Represent a sessuib to a specific client. It allows to
@@ -1279,6 +1293,7 @@ class Session(server.Session):
 		self.pages[page] = prov
 		page.session = self
 		self.man.add_page(prov)
+		page.manager = self.man
 
 	def remove_page(self, page: Page) -> None:
 		"""Remove a page from the session. If there is no more page in the session, it is cleaned."""
@@ -1429,10 +1444,13 @@ class Application:
 
 		# session builder
 		def make(man: server.Manager) -> server.Provider:
+			self.manager = man
 			session = self.new_session(man)
 			page = session.get_index()
+			page.manager = man
 			prov = PageProvider(page)
 			man.add_page(prov)
+			assert page.session is not None
 			return prov
 
 		# declare the application
@@ -1576,4 +1594,31 @@ class Plain(Component):
 		out.write(self.text)
 		if self.in_tag is not None:
 			out.write(f"</{self.in_tag}>")
+
+
+class Theme(Model):
+	"""A theme represented a set of assorted resource to display the UI."""
+
+	def __init__(self,
+		name: str|None = None,
+		parent: "Theme|None" = None,
+		style: str = "",
+		script: str = "",
+		style_paths: list[str] = [],
+		script_paths: list[str] = []
+	):
+		Model.__init__(self, name, parent, style, script, style_paths, script_paths)
+
+	def get_name(self) -> str|None:
+		"""Get the name of the theme."""
+		return self.name
+
+	def get_icon(self, type: IconType, color: str|None = None) -> AbstractImage:
+		"""Get an icon by type. Possibly with a color if the icon is monochrom."""
+		return AbstractImage.NULL_IMAGE
+
+	def get_dialog_icon(self, type: MessageType, size: int = 32) -> AbstractImage:
+		"""Get the icon for a dialog. type must be one of MessageType
+		enumeration value. May return None if the type is not supported."""
+		return AbstractImage.NULL_IMAGE
 
