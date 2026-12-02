@@ -294,7 +294,7 @@ class AbstractComponent(Displayable, Subject):
 		"""Prepare a string to be displayed as an attribute."""
 		return html.escape(str(val), quote=True)
 
-	def gen_attr(self, out: Out, att: str, val: str|None = None):
+	def gen_attr(self, out: Out, att: str, val: Any = None):
 		"""Generate an attribute on the given output."""
 		if val is None:
 			out.write(f' {att}')
@@ -508,10 +508,13 @@ class AbstractComponent(Displayable, Subject):
 		if self.online():
 			self.send({"type": "remove-class", "id": id, "nth": nth, "class": cls})
 
+	# deprecated?
 	def set_top_class(self, cls: str) -> None:
 		"""Customize the component as a top component with the given class. The
 		default implementation applies the style to the page."""
-		self.get_page().add_class(cls)
+		page = self.get_page()
+		assert page is not None
+		page.add_class(cls)
 
 	def get_config(self, key: str, default: Any|None = None) -> Any|None:
 		"""Get the global configuration or the configuration matching the key."""
@@ -777,7 +780,7 @@ class Page(AbstractComponent):
 		self.timeout_thread = None
 		self.hidden: list[Component] = []
 		self.interface = interface
-		self.manager = None
+		self.manager: server.Manager|None = None
 		self.style_paths: list[str] = []
 		self.focus_id = None
 		#self.set_attr("onbeforeunload", "ui_close();")
@@ -1433,7 +1436,7 @@ class Application:
 			self.session_cons = Session
 		else:
 			self.session_cons = session
-		self.manager = None
+		self.manager: server.Manager|None = None
 		self.file_map: dict[str, str] = {}
 
 	def __str__(self) -> str:

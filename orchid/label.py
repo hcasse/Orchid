@@ -56,7 +56,9 @@ class Label(Component):
 	def set_text(self, text: Text) -> None:
 		self.content = make_text(text)
 		if self.online():
-			self.content.finalize(self.get_page())
+			page = self.get_page()
+			assert page is not None
+			self.content.finalize(page)
 			buf = Buffer()
 			self.gen_content(buf)
 			self.set_content(str(buf))
@@ -64,7 +66,9 @@ class Label(Component):
 	def set_image(self, image: Image) -> None:
 		self.content = make_image(image)
 		if self.online():
-			self.content.finalize(self.get_page())
+			page = self.get_page()
+			assert page is not None
+			self.content.finalize(page)
 			buf = Buffer()
 			self.gen_content(buf)
 			self.set_content(str(buf))

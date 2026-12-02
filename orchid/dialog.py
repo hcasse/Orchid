@@ -107,7 +107,9 @@ dialog {
 		self.get_content()
 		self.main.parent = self
 		if self.online():
-			self.main.finalize(self.get_page())
+			page = self.get_page()
+			assert page is not None
+			self.main.finalize(page)
 			self.set_content(self.get_content())
 
 	def gen(self, out: Out) -> None:

@@ -85,7 +85,9 @@ class MessageContainer(VGroup):
 		"""Show the message. type may be one of MessageType enumeration
 		constant. """
 		comps = []
-		icon = self.get_page().get_theme().get_dialog_icon(type, 16)
+		page = self.get_page()
+		assert page is not None
+		icon = page.get_theme().get_dialog_icon(type, 16)
 		if icon is not None:
 			comps.append(Label(icon))
 		comps.append(Label(msg))

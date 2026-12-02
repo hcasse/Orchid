@@ -18,6 +18,7 @@ SOURCES = \
 	orchid/dialog.py \
 	orchid/doc.py \
 	orchid/editor.py \
+	orchid/field.py \
 	orchid/mind.py \
 	orchid/server.py
 

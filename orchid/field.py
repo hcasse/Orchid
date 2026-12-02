@@ -18,12 +18,18 @@
 """Field components."""
 
 import re
-from orchid.base import Component, Model
+from typing import Any, Callable
+
+from orchid.base import Component, Model, AbstractComponent, Page
 from orchid.group import VGroup, Group
 from orchid.label import Label
-from orchid.mind import Var, EnumType, Type, Types
-from orchid.util import Buffer, Align, Out
+from orchid.mind import Var, EnumType, Type, Types, AsTextFun, ParseFun
+from orchid import server
+from orchid.text import Text
+from orchid.util import Buffer, Align, Out, Subject, Message
 
+type ValidFun = Callable[[str], bool]
+type ProposeFun = Callable[[str], list[str]]
 
 class LabelledField:
 	"""A field with separated label and input."""
@@ -43,26 +49,26 @@ class WrapType(Type):
 
 	def __init__(self,
 		type: Type,
-		as_text,
-		parse
+		as_text: AsTextFun|None,
+		parse: ParseFun|None
 	):
 		Type.__init__(self)
-		self.type = type.type
+		self.wtype = type
 		self.as_text_fun = as_text
 		self.parse_fun = parse
 
-	def get_null(self):
-		return self.type.get_null()
+	def get_null(self) -> Any:
+		return self.wtype.get_null()
 
-	def as_text(self, value):
+	def as_text(self, value: Any) -> str:
 		if self.as_text_fun is None:
-			return self.type.as_text(value)
+			return self.wtype.as_text(value)
 		else:
 			return self.as_text_fun(value)
 
-	def parse(self, text):
+	def parse(self, text: str) -> Any:
 		if self.parse_fun is None:
-			return self.type.parse(text)
+			return self.wtype.parse(text)
 		else:
 			return self.parse_fun(text)
 
@@ -111,25 +117,25 @@ div.field input {
 """)
 
 	def __init__(self,
-		label = None,
-		init = None,
-		size = 0,
-		weight = None,
-		place_holder = None,
-		read_only = False,
-		help = None,
-		enabled = True,
+		label: Text|None = None,
+		init: Any = None,
+		size: int = 0,
+		weight: int|None = None,
+		place_holder: str|None = None,
+		read_only: bool = False,
+		help: str|None = None,
+		enabled: bool = True,
 		model = MODEL,
-		validate = lambda x: True,
-		as_text = None,
-		parse = None,
-		var = None
+		validate: ValidFun = lambda x: True,
+		as_text: AsTextFun|None = None,
+		parse: ParseFun|None = None,
+		var: Var|None = None
 	):
 		Component.__init__(self, model)
 
 		# var construction
 		if isinstance(label, Var):
-			self.var = label
+			self.var: Var = label
 		elif var is None:
 			self.var = self.make_var(init, as_text, parse,
 				label=label, help=help)
@@ -145,86 +151,95 @@ div.field input {
 
 		# internal state
 		self.validate = validate
-		self.valid = None
+		self.valid = True
 		self.add_class("field")
 		self.check(self.var.get())
-		self.enabled = None
+		self.enabled = True
 		self.set_enabled(enabled)
 		self.updating = False
 
-	def grab_focus(self, **args):
+	def grab_focus(self, **args) -> None:
 		Component.grab_focus(self, id=f"{self.get_id()}-field")
 
-	def find_next_focus(self, component=None):
+	def find_next_focus(self,
+		component: AbstractComponent|None  = None
+	) -> AbstractComponent|None:
 		if self.is_enabled():
 			return self
 		else:
 			return None
 
-	def make_var(self, init, as_text, parse, **args):
+	def make_var(self,
+		init: Any,
+		as_text: AsTextFun|None,
+		parse: ParseFun|None,
+		**args
+	) -> Var:
 		"""Build a variable for the current field."""
 		if init is None:
-			type = Types.STR
+			type: Type = Types.STR
 		else:
 			type = Types.of(init)
 		if as_text is not None or parse is not None:
 			type = WrapType(type, as_text, parse)
 		return Var(init, type=type, **args)
 
-	def get_var(self):
+	def get_var(self) -> Var:
 		"""Get the variable containing the value of the field."""
 		return self.var
 
-	def is_enabled(self):
+	def is_enabled(self) -> bool:
 		"""Test if the field is enabled."""
 		return self.enabled
 
-	def enable(self):
+	def enable(self) -> None:
 		"""Enable the field."""
 		self.enabled = True
 		self.remove_attr("disabled")
 
-	def disable(self):
+	def disable(self) -> None:
 		"""Disable the field."""
 		self.enabled = False
 		self.set_attr("disabled")
 
-	def get_value(self):
+	def get_value(self) -> Any:
 		"""Get the content of the field."""
 		if self.valid:
 			return self.var.get()
 		else:
 			return None
 
-	def record_var(self, value):
+	def record_var(self, value: Any) -> None:
 		self.updating = True
 		self.var.set(value)
 		self.updating = False
 
-	def set_value(self, val):
+	def set_value(self, val: Any) -> None:
 		"""Set the current value."""
 		self.record_var(val)
 		self.update_remote()
 		self.set_validity(self.validate(val))
 
-	def on_show(self):
+	def on_show(self) -> None:
 		Component.on_show(self)
 		self.var.add_observer(self)
 		self.updating = False
 		self.set_value(~self.var)
 
-	def on_hide(self):
+	def on_hide(self) -> None:
 		Component.on_hide(self)
 		self.var.remove_observer(self)
 
-	def update_remote(self):
+	def update_remote(self) -> None:
 		if self.online():
+			type = self.var.get_type()
+			assert type is not None
 			self.call("field_set", {
 				"id": f"{self.get_id()}-field",
-				"value": self.var.get_type().as_text(~self.var) if ~self.var is not None else ""
+				"value": type.as_text(~self.var) if ~self.var is not None else ""
 			})
 
-	def update(self, subject):
+	def update(self, subject: Subject) -> None:
 		if not self.updating:
 			self.update_remote()
 			self.set_validity(self.validate(~self.var) is not None)
@@ -234,12 +249,12 @@ div.field input {
 		Default implementation selects text type."""
 		self.gen_attr(out, "type", "text")
 
-	def gen_custom_content(self, out):
+	def gen_custom_content(self, out: Out) -> None:
 		"""Called to generate custom content (just after input).
 		Default implementation does nothing."""
 		pass
 
-	def gen_input_attrs(self, out):
+	def gen_input_attrs(self, out: Out) -> None:
 		"""Generate attributes that goes inside <input> tag."""
 		if self.size is not None:
 			self.gen_attr(out, "size", self.size)
@@ -254,15 +269,17 @@ div.field input {
 			self.gen_attr(out, "title", self.var.help)
 		self.gen_custom(out)
 		if ~self.var is not None:
-			self.gen_attr(out, "value", self.var.get_type().as_text(~self.var))
+			type = self.var.get_type()
+			assert type is not None
+			self.gen_attr(out, "value", type.as_text(~self.var))
 		self.gen_attr(out, "oninput", f'field_change("{self.get_id()}", this.value);')
 
-	def gen_label(self, out):
+	def gen_label(self, out: Out) -> None:
 		"""Generate label for the field."""
 		if self.var.label is not None:
 			out.write(f'<label for="{self.get_id()}-field">{self.var.label}</label>')
 
-	def gen_input(self, out):
+	def gen_input(self, out: Out) -> None:
 		"""Generate the <input> tag."""
 		out.write(f'<input id="{self.get_id()}-field"')
 		self.gen_input_attrs(out)
@@ -270,7 +287,7 @@ div.field input {
 		self.gen_custom_content(out)
 		out.write('</input>')
 
-	def gen_field(self, out, with_label=True):
+	def gen_field(self, out: Out, with_label: bool = True) -> None:
 		out.write("<div ")
 		self.gen_attrs(out)
 		out.write(">")
@@ -279,10 +296,10 @@ div.field input {
 		self.gen_input(out)
 		out.write("</div>")
 
-	def gen(self, out):
+	def gen(self, out: Out) -> None:
 		self.gen_field(out)
 
-	def set_validity(self, valid):
+	def set_validity(self, valid: bool) -> None:
 		"""Mark the field as valid or invalid."""
 		if self.valid != valid:
 			self.valid = valid
@@ -293,17 +310,19 @@ div.field input {
 				self.remove_class("valid")
 				self.add_class("invalid")
 
-	def is_valid(self):
+	def is_valid(self) -> bool:
 		"""Test if the field is valid or invalid."""
 		return self.valid
 
-	def check(self, content):
+	def check(self, content: str|None) -> None:
 		"""Check the current value."""
 		if content is None or content == "":
 			self.var.set(None)
 			self.set_validity(True)
 			return
-		value = self.var.get_type().parse(content)
+		type = self.var.get_type()
+		assert type is not None
+		value = type.parse(content)
 		if value is None or not self.validate(value):
 			self.var.set(None)
 			self.set_validity(False)
@@ -312,7 +331,7 @@ div.field input {
 				self.record_var(value)
 			self.set_validity(True)
 
-	def receive(self, msg, handler):
+	def receive(self, msg: Message, handler: server.Handler) -> None:
 		if msg["action"] == "change":
 			self.updating = True
 			content = msg["value"]
@@ -321,17 +340,17 @@ div.field input {
 		else:
 			Component.receive(self, msg, handler)
 
-	def expands_horizontal(self):
+	def expands_horizontal(self) -> bool:
 		return True
 
 
 class ColorField(Field):
 	"""Field to edit color."""
 
-	def __init__(self, init="#ff0000", **args):
+	def __init__(self, init: str = "#ff0000", **args):
 		Field.__init__(self, init=init, **args)
 
-	def gen_custom(self, out):
+	def gen_custom(self, out: Out) -> None:
 		self.gen_attr(out, "type", "color")
 
 
@@ -341,7 +360,7 @@ class DateField(Field):
 	def __init__(self, **args):
 		Field.__init__(self, **args)
 
-	def gen_custom(self, out):
+	def gen_custom(self, out: Out) -> None:
 		self.gen_attr(out, "type", "date")
 
 
@@ -351,7 +370,7 @@ class TimeField(Field):
 	def __init__(self, **args):
 		Field.__init__(self, **args)
 
-	def gen_custom(self, out):
+	def gen_custom(self, out: Out) -> None:
 		self.gen_attr(out, "type", "time")
 
 
@@ -361,7 +380,7 @@ class DateTimeField(Field):
 	def __init__(self, **args):
 		Field.__init__(self, **args)
 
-	def gen_custom(self, out):
+	def gen_custom(self, out: Out) -> None:
 		self.gen_attr(out, "type", "datetime-local")
 
 
@@ -371,7 +390,7 @@ class PasswordField(Field):
 	def __init__(self, **args):
 		Field.__init__(self, **args)
 
-	def gen_custom(self, out):
+	def gen_custom(self, out: Out) -> None:
 		self.gen_attr(out, "type", "password")
 
 
@@ -381,28 +400,33 @@ class EmailField(Field):
 	def __init__(self, **args):
 		Field.__init__(self, **args)
 
-	def gen_custom(self, out):
+	def gen_custom(self, out: Out) -> None:
 		self.gen_attr(out, "type", "email")
 
 
 class RangeField(Field):
 	"""Field to edit an email."""
 
-	def __init__(self, min, max, **args):
+	def __init__(self, min: int, max: int, **args):
 		self.min = min
 		self.max = max
 		Field.__init__(self, parse=as_natural, **args)
 
-	def make_var(self, init, as_text, parse, **args):
+	def make_var(self,
+		init: Any,
+		as_text: AsTextFun|None,
+		parse: ParseFun|None,
+		**args
+	) -> Var:
 		if init is None:
-			type = Types.INT
+			type: Type = Types.INT
 		else:
 			type = Types.of(init)
 		if as_text is not None or parse is not None:
 			type = WrapType(type, as_text, parse)
 		return Var(init, type, **args)
 
-	def gen_custom(self, out):
+	def gen_custom(self, out: Out) -> None:
 		self.gen_attr(out, "type", "range")
 		self.gen_attr(out, "min", self.min)
 		self.gen_attr(out, "max", self.max)
@@ -426,7 +450,7 @@ function select_on_choose(elt) {
 	)
 
 	def __init__(self,
-		choices=None,
+		choices: Var|list[Any] = [],
 		choice: int = 0,
 		label: str|None = None,
 		enabled: bool = True,
@@ -446,30 +470,31 @@ function select_on_choose(elt) {
 			assert 0 <= choice < len(var.type.values)
 			self.var = var
 		else:
+			assert isinstance(choices, list)
 			assert 0 <= choice < len(choices)
-			self.var = Var(choice, EnumType(choices),
+			self.var = Var(choice, EnumType(list(choices)),
 				label=label,
 				help=help
 			)
 		t = self.var.get_type()
 		assert isinstance(t, EnumType)
 		self.choices = t.get_values()
-		self.enabled = None
+		self.enabled = True
 		self.set_enabled(enabled)
 		self.size = size
 		self.set_attr("onchange", 'select_on_choose(this);')
 		self.updating = False
 
-	def on_show(self):
+	def on_show(self) -> None:
 		Component.on_show(self)
 		self.var.add_observer(self)
 		self.updating = False
 
-	def on_hide(self):
+	def on_hide(self) -> None:
 		Component.on_hide(self)
 		self.var.remove_observer(self)
 
-	def set_enabled(self, enabled=True):
+	def set_enabled(self, enabled: bool = True) -> None:
 		"""Set the enabled state."""
 		if enabled != self.enabled:
 			if enabled:
@@ -477,49 +502,49 @@ function select_on_choose(elt) {
 			else:
 				self.disable()
 
-	def enable(self):
+	def enable(self) -> None:
 		"""Enable the selector."""
 		self.remove_attr("disabled")
 		self.enabled = True
 
-	def disable(self):
+	def disable(self) -> None:
 		"""Disable the selector."""
 		self.set_attr("disabled")
 		self.enabled = True
 
-	def record_var(self, value):
+	def record_var(self, value: Any) -> None:
 		self.updating = True
 		self.var.set(value)
 		self.updating = False
 
-	def update_remote(self):
+	def update_remote(self) -> None:
 		self.call("select_choose", {"id": self.get_id(), "idx": self.get_choice()})
 
-	def get_choice(self):
+	def get_choice(self) -> int:
 		"""Get the current choice number."""
 		return ~self.var
 
-	def set_choice(self, choice):
+	def set_choice(self, choice: int) -> None:
 		"""Set the current choice."""
 		if ~self.var != choice:
 			self.record_var(choice)
 			self.update_remote()
 
-	def receive(self, msg, handler):
+	def receive(self, msg: Message, handler: server.Handler):
 		if msg["action"] == "choose":
 			self.record_var(msg["idx"])
 		else:
 			Component.receive(self, msg, handler)
 
-	def update(self, subject):
+	def update(self, subject: Subject) -> None:
 		if not self.updating:
 			self.update_remote()
 
-	def gen_label(self, out):
+	def gen_label(self, out: Out) -> None:
 		if self.var.label is not None:
 			out.write(f'<label for="{self.get_id()}">{self.var.label}</label>')
 
-	def gen_field(self, out, with_label=True):
+	def gen_field(self, out: Out, with_label: bool = True) -> None:
 		out.write("<div>")
 		if with_label:
 			self.gen_label(out)
@@ -533,18 +558,18 @@ function select_on_choose(elt) {
 		out.write('</select>')
 		out.write("</div>")
 
-	def gen(self, out):
+	def gen(self, out: Out) -> None:
 		self.gen_field(out)
 
-	def gen_option(self, i, out):
+	def gen_option(self, i: int, out: Out) -> None:
 		out.write(f'<option value="{i}" \
 			{" selected" if i == ~self.var else ""}>{self.choices[i]}</option>')
 
-	def gen_options(self, out):
+	def gen_options(self, out: Out) -> None:
 		for i in range(0, len(self.choices)):
 			self.gen_option(i, out)
 
-	def set_choices(self, choices):
+	def set_choices(self, choices: list[Any]) -> None:
 		"""Change the set of choices."""
 		self.choices = choices
 		self.var.set(0)
@@ -553,7 +578,7 @@ function select_on_choose(elt) {
 			self.gen_options(buf)
 			self.set_content(str(buf))
 
-	def add_choice(self, choice):
+	def add_choice(self, choice: Any) -> None:
 		"""Add a choice to the list of choices."""
 		self.choices.append(choice)
 		if self.online():
@@ -561,18 +586,23 @@ function select_on_choose(elt) {
 			self.gen_option(len(self.choices)-1, buf)
 			self.append_content(str(buf))
 
-	def remove_choice(self, i):
+	def remove_choice(self, i: int) -> None:
 		"""Remove the choice matching the given number."""
 		del self.choices[i]
 		if self.online():
 			self.remove_content(i)
 
 
-PROPOSAL_MODEL = Model(
-	"field.proposal-model",
-	parent = Field.MODEL,
+class ProposalField(Field):
+	"""Like a field but also with the possibility to provides, with a menu,
+	proposals to the user to shorten the typing effort. The propose function
+	takes as input the current content of the field and returns a list of
+	proposals as a list of strings."""
 
-	style = """
+	MODEL = Model(
+		"field-proposal-model",
+		parent = Field.MODEL,
+		style = """
 .proposal-field {
 	display: inline-block;
 }
@@ -592,87 +622,21 @@ PROPOSAL_MODEL = Model(
 	width: max-content;
 }
 """,
+		script_paths = ["proposal.js"])
 
-	script = """
-var proposal_id = null;
-var proposal_pos = null;
-var proposal_props = null;
-var proposal_input = null;
-
-function proposal_hide() {
-	if(proposal_pos != null) {
-		proposal_pos.classList.remove("proposal-selected");
-		proposal_pos = null;
-	}
-	if(proposal_props != null) {
-		proposal_props.style.display = "none";
-		proposal_props = null;
-	}
-}
-
-function proposal_show(m) {
-	proposal_id = m.input;
-	proposal_props = document.getElementById(m.props);
-	proposal_props.style.display = "flex";
-	proposal_input = document.getElementById(`${proposal_id}-field`);
-	proposal_pos = null;
-}
-
-function proposal_on_key_down(evt) {
-	//console.log("Key = " + evt.key);
-	if(evt.key == "ArrowDown") {
-		if(proposal_pos != null) {
-			proposal_pos.classList.remove("proposal-selected");
-			proposal_pos = proposal_pos.nextElementSibling;
-		}
-		if(proposal_pos == null)
-			proposal_pos = proposal_props.firstElementChild;
-		proposal_pos.classList.add("proposal-selected");
-		event.stopPropagation();
-		event.preventDefault();
-	}
-	else if(evt.key == "ArrowUp") {
-		if(proposal_pos != null) {
-			proposal_pos.classList.remove("proposal-selected");
-			proposal_pos = proposal_pos.previousElementSibling;
-		}
-		if(proposal_pos == null)
-			proposal_pos = proposal_props.lastElementChild;
-		proposal_pos.classList.add("proposal-selected");
-		event.stopPropagation();
-		event.preventDefault();
-	}
-	else if(evt.key == "Enter" && proposal_pos != null) {
-		let value = proposal_pos.innerHTML;
-		proposal_input.value = value;
-		proposal_hide();
-		ui_send({id: proposal_id, action: "select", value: value});
-	}
-	else if(evt.key == "Escape") {
-		proposal_hide();
-		event.stopPropagation();
-		event.preventDefault();
-	}
-}
-"""
-)
-
-class ProposalField(Field):
-	"""Like a field but also with the possibility to provides, with a menu,
-	proposals to the user to shorten the typing effort. The propose function
-	takes as input the current content of the field and returns a list of
-	proposals as a list of strings."""
-
-	def __init__(self, propose = lambda x: [], **args):
-		Field.__init__(self, model=PROPOSAL_MODEL, **args)
+	def __init__(self,
+		propose: ProposeFun = lambda x: [],
+		**args
+	):
+		Field.__init__(self, model=self.MODEL, **args)
 		self.propose = propose
-		self.prev = []
+		self.prev: list[str] = []
 		self.group = VGroup([], align=Align.JUSTIFY)
 		self.group.add_class("proposal-popup")
 		self.group.set_style("display", "none")
 		self.add_class("proposal-field")
 
-	def gen_field(self, out, with_label=True):
+	def gen_field(self, out: Out, with_label: bool = True) -> None:
 		out.write("<div ")
 		self.gen_attrs(out)
 		out.write(">")
@@ -683,23 +647,23 @@ class ProposalField(Field):
 		self.group.gen(out)
 		out.write("</div></div>")
 
-	def gen_input_attrs(self, out):
+	def gen_input_attrs(self, out: Out) -> None:
 		Field.gen_input_attrs(self, out)
 		out.write(' onfocusout="proposal_hide();"')
 
-	def finalize(self, page):
+	def finalize(self, page: Page) -> None:
 		Field.finalize(self, page)
 		self.group.finalize(page)
 		self.set_attr("onkeydown", 'proposal_on_key_down(event);')
 
-	def show_props(self):
+	def show_props(self) -> None:
 		self.call("proposal_show",
 			{"props": self.group.get_id(), "input": self.get_id()})
 
-	def hide_props(self):
+	def hide_props(self) -> None:
 		self.call("proposal_hide")
 
-	def receive(self, msg, handler):
+	def receive(self, msg: Message, handler: server.Handler) -> None:
 		if msg["action"] == "change":
 			value = msg["value"]
 			if value == "":
@@ -722,14 +686,14 @@ class ProposalField(Field):
 			Field.receive(self, msg, handler)
 
 
-def as_natural(x):
+def as_natural(x: str) -> int|None:
 	"""Test if the string is numeric."""
 	try:
 		return int(x)
 	except ValueError:
 		return None
 
-def as_re(r):
+def as_re(r: str) -> Callable[[str], bool]:
 	"""Generate a function to test if the content match RE."""
 	cre = re.compile(r)
 	def check(x):
@@ -737,26 +701,25 @@ def as_re(r):
 	return check
 
 
-FORM_MODEL = Model(
-	"form",
-	style = """
+class Form(Group):
+	"""A form is a list of fields with labels aligned for good looking.
+	Its component extends LabelledField."""
+
+	MODEL = Model(
+		"form-model",
+		style = """
 table.form tr td:first-child {
 	text-align: right;
 	padding-right: 1em;
 	vertical-align: top;
 }
-"""
-)
+""")
 
-class Form(Group):
-	"""A form is a list of fields with labels aligned for good looking.
-	Its component extends LabelledField."""
-
-	def __init__(self, fields):
-		Group.__init__(self, FORM_MODEL, fields)
+	def __init__(self, fields: list[Field]):
+		Group.__init__(self, self.MODEL, fields)
 		self.add_class("form")
 
-	def gen(self, out):
+	def gen(self, out: Out) -> None:
 		out.write("<table")
 		self.gen_attrs(out)
 		out.write(">")

@@ -29,7 +29,7 @@ from typing import Any, Callable, Iterator
 from orchid.image import AbstractImage
 from orchid.util import Subject, Observer, Interface
 
-type ParserFun = Callable[[str], Any]
+type ParseFun = Callable[[str], Any]
 type AsTextFun = Callable[[Any], str]
 type PredFun = Callable[[], bool]
 
@@ -73,7 +73,7 @@ class Type:
 class BaseType(Type):
 	"""Type for Python base types."""
 
-	def __init__(self, t: type, null: Any, parser: ParserFun|None = None):
+	def __init__(self, t: type, null: Any, parser: ParseFun|None = None):
 		Type.__init__(self)
 		self.type = t
 		self.null = null
